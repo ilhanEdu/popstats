@@ -60,5 +60,5 @@ jobs:
         run: |
           npx --yes wrangler@4 pages project list | grep -qw popstats || npx --yes wrangler@4 pages project create popstats --production-branch main
           printf '%s' "$GITHUB_REPOSITORY" | npx --yes wrangler@4 pages secret put GH_REPO --project-name popstats
-          printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4 pages secret put GH_TOKEN --project-name popstats
+          if [ -n "$GH_DISPATCH_TOKEN" ]; then printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4 pages secret put GH_TOKEN --project-name popstats; fi
           npx --yes wrangler@4 pages deploy dist --project-name popstats --branch main --commit-dirty=true
