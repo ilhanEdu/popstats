@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PopDEX Analytics · overview A</title><link rel="stylesheet" href="../assets/fonts.css"><link rel="stylesheet" href="overview.css">
+</head><body data-layout="strip">
+<header class="bar"><div class="wrap">
+  <a class="logo" href="#"></a>
+  <nav class="tabs"><span class="pill"></span><button class="on">Overview</button><button>Growth</button><button>Markets</button><button>Quality</button><button>Fees</button><button>Vault</button><button>BTC</button><button>Reference</button></nav>
+  <span class="sp"></span>
+  <button class="refresh">Updated <b id="asof"></b><span class="go">Refresh</span></button>
+  <button class="theme" aria-label="Dark theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg></button>
+</div></header>
+<main class="wrap">
+  <div class="head in"><h1>PopDEX Analytics</h1><p>The perpetual DEX on Morph Tachyon, from public data.</p></div>
+  <div class="box strip in" id="pick"></div>
+  <div class="box chart in" id="big"></div>
+  <h2>Right now</h2>
+  <div class="box now in" id="now"></div>
+  <h2>Explore</h2>
+  <div class="tiles" id="tiles"></div>
+</main>
+<script src="../assets/echarts.min.js"></script><script type="module" src="overview.js"></script>
+</body></html>

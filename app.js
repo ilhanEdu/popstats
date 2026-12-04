@@ -42,7 +42,7 @@ const S = [
       { t: 'Cumulative volume since launch', ds: 'Protocol history', kind: 'area', x: 'day', fmt: usd, y: [['cumulative_volume', 'Cumulative volume']] },
       { t: 'Daily volume vs 7d average', ds: 'Protocol history', kind: 'mix', x: 'day', range: 1, fmt: usd,
         y: [['total_volume', 'Daily volume', '--c1', , 'bar'], ['avg_7d_volume', '7d average', '--c2', , 'line']] },
-      { t: 'Markets live over time', ds: 'Protocol history', kind: 'step', x: 'day', fmt: int, y: [['live_markets', 'Markets live']] },
+      { t: 'Markets live over time', ds: 'Protocol history', kind: 'step', x: 'day', tall: 1, fmt: int, y: [['live_markets', 'Markets live']] },
       { t: 'Volume share', d: 'Share of 24h volume, top 8 markets', ds: 'Volume share', kind: 'hbar', x: 'market', fmt: pct(1),
         rows: rows => { const s = rows.reduce((a, r) => a + r.volume_24h_usd, 0); return rows.map(r => ({ ...r, share_pct: r.volume_24h_usd / s * 100 })); },
         y: [['share_pct', 'Share of 24h volume']], cols: [['market', 'Market', sym], ['volume_24h_usd', '24h volume', usd], ['share_pct', 'Share', pct(1)]] },
@@ -173,20 +173,33 @@ const METHOD = {
 
 // ---------- page ----------
 $('logo').innerHTML = await (await fetch('assets/logo.svg')).text();
-$('asof').textContent = utc(data.generatedAt);
-$('toc').innerHTML = S.map(s => `<a href="#${s.id}" title="${s.h}">${s.tab || s.h}</a>`).join('');
+const asofLabel = iso => (new Date().toISOString().slice(0, 10) === iso.slice(0, 10) ? '' : dayF(iso).replace(/ \d{4}$/, '') + ' ') + iso.slice(11, 16) + ' UTC';
+$('asof').textContent = asofLabel(data.generatedAt);
 const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const srcHtml = d => `<span class="src">Source ${[].concat(d.source).map(s => `<code title="${s}">${s.replace(/0x([0-9a-f]{4})[0-9a-f]{32}([0-9a-f]{4})/i, '0x$1…$2').replace(/\s*\(.*\)$/, '')}</code>`).join('')}</span><span>As of ${utc(d.asOf)}</span>`;
 const staleHtml = d => d?.stale ? `<span class="stale" title="${esc(d.error || '')}">Stale</span>` : '';
 
+// Numbers count up from 0 the first time their view opens. nums[i] = [value, format].
+const nums = [];
+const numHtml = (v, f) => v == null ? 'n/a' : `<span data-n="${nums.push([v, f]) - 1}">${f(v)}</span>`;
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const countUp = root => root.querySelectorAll('[data-n]:not([data-done])').forEach(el => {
+  el.dataset.done = 1; if (still) return;
+  const [to, f] = nums[el.dataset.n], t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0) / 650); el.textContent = f(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+});
+
 const counter = ([l, ds, col, f, q, at]) => {
   const rows = D[ds]?.rows || [], r = at === -1 ? rows.at(-1) : rows[0];
-  const v = r?.[col];
-  return `<div><div class="l">${l}${staleHtml(D[ds])}</div><div class="v" title="${ds}: ${col}">${v == null ? 'n/a' : f(v)}</div>${q ? `<div class="q">${typeof q === 'function' ? q(r) : q}</div>` : ''}</div>`;
+  return `<div><div class="l">${l}${staleHtml(D[ds])}</div><div class="v" title="${ds}: ${col}">${numHtml(r?.[col], f)}</div>${q ? `<div class="q">${typeof q === 'function' ? q(r) : q}</div>` : ''}</div>`;
 };
+const band = (b, i = 0) => `<div class="band${i ? ' sm' : ''}${b.length > 4 ? ' many' : ''}" style="grid-template-columns:repeat(${b.length},1fr)">${b.map(counter).join('')}</div>`;
+const rangeHtml = '<div class="range" title="Date range for every daily chart on the site"><div class="seg" data-g><button data-d="7">7D</button><button data-d="30">30D</button><button data-d="90">90D</button><button data-d="0" class="on">All</button></div><input type="date" data-gf aria-label="From"><span>to</span><input type="date" data-gt aria-label="To"></div>';
 
-$('sections').innerHTML = S.map(s => `<section id="${s.id}"><h2>${s.h}</h2><p class="lede">${s.lede}</p>
-  ${(s.bands || []).map((b, i) => `<div class="band${i ? ' sm' : ''}${b.length > 4 ? ' many' : ''}" style="grid-template-columns:repeat(${b.length},1fr)">${b.map(counter).join('')}</div>`).join('')}
+$('tabs').insertAdjacentHTML('beforeend', [['overview', 'Overview'], ...S.map(s => [s.id, s.tab || s.h])].map(([id, l]) => `<a href="#${id}" data-id="${id}">${l}</a>`).join(''));
+$('sections').innerHTML = S.map(s => `<section class="view" id="v-${s.id}"><div class="head"><div><h1>${s.h}</h1><p class="lede">${s.lede}</p></div>${s.cards.some(c => c.range) ? rangeHtml : ''}</div>
+  ${(s.bands || []).map(band).join('')}
   <div class="grid">${s.cards.map(c => {
     const id = slug(c.t), tbl = c.kind === 'table';
     return `<article class="card${c.full ? ' full' : ''}${tbl ? ' tbl' : ''}" id="${id}">
@@ -216,7 +229,7 @@ const signColour = p => valOf(p) >= 0 ? css('--up') : css('--dn');
 const yAxisFor = (f, extra = {}) => ({ type: 'value', ...axisStyle(), axisLabel: { ...axisStyle().axisLabel, formatter: f === usd ? usdAxis : f }, ...extra });
 
 function option(c, rows) {
-  const base = { animationDuration: 250, useUTC: true, legend: legend(c), textStyle: { fontFamily: 'PopdexSans' } };
+  const base = { animationDuration: 700, animationEasing: 'cubicOut', animationDurationUpdate: 300, useUTC: true, legend: legend(c), textStyle: { fontFamily: 'PopdexSans' } };
   const top = c.y.length > 1 ? 36 : 10;
   if (c.kind === 'hbar') {
     return { ...base, grid: { left: 4, right: c.sign ? 24 : 64, top, bottom: 4, containLabel: true }, tooltip: tip(c, p => p.name),
@@ -316,7 +329,7 @@ S.flatMap(s => s.cards).forEach(c => {
   const tableRows = () => c.tableRows ? c.tableRows(d.rows) : isTime(c.x) ? [...view()].reverse() : src();
   const drawTable = () => table(tv, cols(), tableRows(), st, card.querySelector('[data-q]')?.value);
   c.opt = () => option(c, c.pick ? c.pick(view()) : view());
-  c.draw = () => { if (el) (echarts.getInstanceByDom(el) || echarts.init(el, null, { renderer: 'svg' })).setOption(c.opt(), true); drawTable(); c.after?.(); };
+  c.draw = () => { if (el) { const o = c.opt(); if (c.once) o.animationDuration = 300; c.once = 1; (echarts.getInstanceByDom(el) || echarts.init(el, null, { renderer: 'svg' })).setOption(o, true); } drawTable(); c.after?.(); };   // draw-in once, quick redraws after
   c.pills = days => card.querySelectorAll('[data-r] button').forEach(x => x.classList.toggle('on', days != null && +x.dataset.d === days));
   if (el) new ResizeObserver(() => echarts.getInstanceByDom(el)?.resize()).observe(el);
   card.querySelector('[data-v]')?.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return;
@@ -352,40 +365,124 @@ function png(c, card) {
   Object.assign(document.createElement('a'), { href: url, download: `popdex-${slug(c.t)}.png` }).click();
 }
 
-// Global date range: sets every daily card at once; a card's own pills still override it.
+// Global date range: every daily card on the site at once; a card's own pills still override it. One control per section, kept in sync.
 const dayCards = S.flatMap(s => s.cards).filter(c => c.range);
 const applyRange = win => { dayCards.forEach(c => { c.win = { ...win }; c.pills(win.from == null && win.to == null ? win.days : null); }); drawn.forEach(el => el._c.range && el._c.draw()); };
-const gr = $('grange'), gf = $('gfrom'), gt = $('gto');
-const days0 = D['Protocol history'].rows[0].day.slice(0, 10), days1 = D['Protocol history'].rows.at(-1).day.slice(0, 10);
-gf.min = gt.min = days0; gf.max = gt.max = days1;
-gr.onclick = e => { const b = e.target.closest('button'); if (!b) return; gr.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); gf.value = gt.value = ''; applyRange({ days: +b.dataset.d, from: null, to: null }); };
-const onDates = () => { gr.querySelectorAll('button').forEach(x => x.classList.remove('on'));
-  applyRange({ days: 0, from: gf.value ? Date.parse(gf.value) : null, to: gt.value ? Date.parse(gt.value) : null }); };
-gf.onchange = gt.onchange = onDates;
+const all = q => [...document.querySelectorAll(q)];
+const day0 = D['Protocol history'].rows[0].day.slice(0, 10), day1 = D['Protocol history'].rows.at(-1).day.slice(0, 10);
+all('[data-gf],[data-gt]').forEach(i => { i.min = day0; i.max = day1; });
+all('[data-g]').forEach(g => g.onclick = e => { const b = e.target.closest('button'); if (!b) return;
+  all('[data-g] button').forEach(x => x.classList.toggle('on', x.dataset.d === b.dataset.d)); all('[data-gf],[data-gt]').forEach(i => i.value = '');
+  applyRange({ days: +b.dataset.d, from: null, to: null }); });
+all('[data-gf],[data-gt]').forEach(i => i.onchange = () => {
+  const k = i.matches('[data-gf]') ? '[data-gf]' : '[data-gt]'; all(k).forEach(x => x.value = i.value); all('[data-g] button').forEach(x => x.classList.remove('on'));
+  const f = document.querySelector('[data-gf]').value, t = document.querySelector('[data-gt]').value;
+  applyRange({ days: 0, from: f ? Date.parse(f) : null, to: t ? Date.parse(t) : null }); });
 
-// Draw a card only when it comes near the screen; redraw drawn cards on theme change.
+// Draw a card only when its view is open and it comes near the screen.
 const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && !drawn.has(e.target)) { drawn.add(e.target); e.target._c.draw(); } }), { rootMargin: '600px' });
 document.querySelectorAll('.card').forEach(c => io.observe(c));
 
-const setThemeLabel = () => $('theme').textContent = document.documentElement.dataset.theme === 'dark' ? 'Light' : 'Dark';
-setThemeLabel();
-$('theme').onclick = () => { const r = document.documentElement; r.dataset.theme = localStorage.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; setThemeLabel(); drawn.forEach(c => c._c.draw()); };
+// ---------- overview ----------
+const R = k => D[k].rows, one = k => D[k].rows[0];
+const hist = R('Protocol history'), done = hist.slice(0, -1), fl = R('Fees and liquidations').slice(0, -1), acc = R('Bridge depositors');
+const sum = (a, k) => a.reduce((s, r) => s + (r[k] || 0), 0);
+const vs = (a, k, n) => { const cur = sum(a.slice(-n), k), prev = sum(a.slice(-2 * n, -n), k); return prev ? (cur / prev - 1) * 100 : null; };
+const ser = (rows, k, name, c = '--pop', x = 'day') => ({ name, c, data: rows.map(r => [Date.parse(r[x]), r[k]]) });
+const cum = k => { let s = 0; return hist.map(r => [Date.parse(r.day), s += r[k] || 0]); };
+const chgHtml = (v, unit = '%') => v == null ? '' : `<span class="chg ${v >= 0 ? 'up' : 'dn'}">${v >= 0 ? '+' : ''}${unit === '%' ? v.toFixed(1) + '%' : int(v)}</span> `;
+const METRICS = [
+  { l: 'All-time volume', v: hist.at(-1).cumulative_volume, f: usd, q: 'since 3 Jul, by asset', type: 'line', stack: 1,
+    series: [['btc', 'BTC', '--c2'], ['eth', 'ETH', '--c1'], ['sol', 'SOL', '--c3'], ['other', 'Other markets', '--other']].map(([k, n, c]) => ({ name: n, c, data: cum(k) })) },
+  { l: '30d volume', v: one('Protocol volume').volume_30d_usd, f: usd, q: chgHtml(vs(done, 'total_volume', 30)) + 'vs prior 30d', type: 'bar', series: [ser(done, 'total_volume', 'Daily volume')] },
+  { l: 'Fees paid', v: one('Fee totals').fees_alltime, f: usd, q: chgHtml(vs(fl, 'fees', 30)) + '30d vs prior 30d', type: 'line', series: [ser(fl, 'cumulative_fees', 'Fees, cumulative')] },
+  { l: 'Net fee revenue', v: one('Fee totals').net_fee_revenue_alltime, f: usd, q: 'fees minus rebates', type: 'line', series: [ser(fl, 'cumulative_net_fee_revenue', 'Net fee revenue, cumulative')] },
+  { l: 'Depositor accounts', v: acc.at(-1).accounts_total, f: int, q: chgHtml(acc.at(-1).accounts_total - acc.at(-31).accounts_total, '#') + 'in 30d', type: 'line', series: [ser(acc, 'accounts_total', 'Depositor accounts')] },
+  { l: 'Vault AUM', v: one('Liquidity vault').tvl_usd, f: usd, q: `NAV ${one('Liquidity vault').nav.toFixed(4)}`, type: 'line', scale: 1, series: [ser(R('Vault AUM'), 'vault_aum', 'Vault AUM')] },
+];
+let pickI = 0, heroDays = 0;
+$('pick').innerHTML = METRICS.map((m, i) => `<button data-i="${i}"><span class="l">${m.l}</span><span class="v">${numHtml(m.v, m.f)}</span><span class="q">${m.q}</span></button>`).join('');
+const heroOpt = m => {
+  const c = { y: m.series.map(s => [0, s.name]), fmt: m.f, kind: m.type };
+  const win = d => { if (!heroDays) return d; const end = m.series[0].data.at(-1)[0]; return d.filter(([t]) => t > end - heroDays * 864e5); };
+  return { animationDuration: 700, animationEasing: 'cubicOut', animationDurationUpdate: 300, useUTC: true, textStyle: { fontFamily: 'PopdexSans' }, legend: legend(c),
+    grid: { left: 8, right: 16, top: m.series.length > 1 ? 36 : 12, bottom: 4, containLabel: true }, tooltip: tip(c, p => dayF(p.value[0])),
+    xAxis: { type: 'time', minInterval: 864e5, ...axisStyle(), splitLine: { show: false } }, yAxis: yAxisFor(m.f, { scale: !!m.scale }),
+    series: m.series.map(s => ({ name: s.name, type: m.type, stack: m.stack ? 's' : undefined, data: win(s.data), showSymbol: false, barMaxWidth: 14,
+      itemStyle: { color: css(s.c), borderRadius: m.type === 'bar' ? [3, 3, 0, 0] : 0 }, lineStyle: { width: m.stack ? 0 : 2.5, color: css(s.c) },
+      areaStyle: m.type === 'line' ? { color: css(s.c), opacity: m.stack ? .92 : .1 } : undefined })) };
+};
+const big = echarts.init($('big'), null, { renderer: 'svg' });
+new ResizeObserver(() => big.resize()).observe($('big'));
+const drawHero = () => big.setOption(heroOpt(METRICS[pickI]), true);
+const pick = i => { pickI = i; $('pick').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.i === i)); drawHero(); };
+$('pick').onclick = e => { const b = e.target.closest('button'); if (b) pick(+b.dataset.i); };
+$('hrange').onclick = e => { const b = e.target.closest('button'); if (!b) return; heroDays = +b.dataset.d; $('hrange').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawHero(); };
 
-// Section tabs follow the scroll.
-const links = [...document.querySelectorAll('.toc a')];
-const spy = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) links.forEach(a => a.classList.toggle('on', a.hash === '#' + e.target.id)); }), { rootMargin: '-45% 0px -50% 0px' });
-document.querySelectorAll('section').forEach(s => spy.observe(s));
+$('now').outerHTML = band([['24h volume', 'Market summary', 'volume_24h_usd', usd], ['Open interest', 'Market summary', 'oi_usd', usd, 'all markets'],
+  ['Exchange TVL', 'Bridge custody', 'tvl_usd', usd, 'USDT in the two bridges'], ['BTC share', 'Market summary', 'btc_volume_share_pct', pct(1), 'of 24h volume'],
+  ['Markets live', 'Market summary', 'markets', int], ['Funding (hourly)', 'Market summary', 'avg_funding_hourly_pct', pct(4), r => `OI-weighted, ${r.avg_funding_apr_pct.toFixed(1)}% APR`]]);
 
-// Refresh: asks the site's /api/refresh to start the data run (shared 10-minute cooldown), then waits for new data.
-const fresh = $('fresh'), btn = $('refresh');
-const say = html => { fresh.innerHTML = html; fresh.classList.add('msg'); };
+const specs = new Map(R('Market specs').map(r => [r.market, r]));
+const TILES = [
+  ['growth', 'Growth', 'Last full day', done.at(-1).total_volume, usd, done.slice(-60).map(r => r.total_volume), 'bar'],
+  ['markets', 'Markets', 'Markets live', one('Market summary').markets, int, hist.map(r => r.live_markets), 'line'],
+  ['quality', 'Market quality', 'BTC spread, with book depth', R('Order book').find(r => r.symbol === 'BTCUSDT')?.spread_bps, v => v.toFixed(2) + ' bps', R('Book depth').map(r => r.bid_notional + r.ask_notional), 'bar'],
+  ['fees', 'Fees', 'Net fee revenue', one('Fee totals').net_fee_revenue_alltime, usd, fl.map(r => r.cumulative_net_fee_revenue), 'line'],
+  ['vault', 'Liquidity vault', 'Vault AUM', one('Liquidity vault').tvl_usd, usd, R('Vault AUM').map(r => r.vault_aum), 'line'],
+  ['btc', 'BTC and majors', 'BTC price, last daily close', R('BTC').at(-1).close, v => '$' + int(v), R('BTC').slice(-60).map(r => r.close), 'line'],
+  ['daily-liquidations', 'Liquidations', 'Liquidated, 30d', one('Fee totals').liquidations_30d, usd, fl.slice(-60).map(r => r.liquidation_volume), 'bar'],
+  ['reference', 'Reference', 'Contract specs', R('Market specs').length, v => int(v) + ' markets', null, null,
+    `<dl>${['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].map(s => specs.get(s)).filter(Boolean).map(r => `<dt>${esc(sym(r.market))}</dt><dd>tick ${price(r.tick_size)} · lot ${price(r.lot_size)}</dd>`).join('')}</dl>`],
+];
+$('tiles').innerHTML = TILES.map(([id, h, l, v, f, s, , extra], i) => `<a class="tile" href="#${id}"><h3>${h}</h3><span class="l">${l}</span><span class="v">${numHtml(v, f)}</span>${s ? `<div class="spark" id="sp${i}"></div>` : extra || ''}<span class="go">Open ${h}</span></a>`).join('');
+const sparks = TILES.map(([, , , , , s, kind], i) => s && [echarts.init($('sp' + i), null, { renderer: 'svg' }), s, kind]).filter(Boolean);
+const drawSparks = () => sparks.forEach(([ch, s, kind]) => ch.setOption({ animationDuration: 700, animationEasing: 'cubicOut', grid: { left: 0, right: 0, top: 2, bottom: 0 },
+  xAxis: { type: 'category', show: false }, yAxis: { type: 'value', show: false, scale: kind === 'line' },
+  series: [{ type: kind, data: s, showSymbol: false, barCategoryGap: '30%', itemStyle: { color: css('--pop'), opacity: .55, borderRadius: [2, 2, 0, 0] }, lineStyle: { width: 2, color: css('--pop') } }] }, true));
+addEventListener('resize', () => sparks.forEach(([ch]) => ch.resize()));
+let overviewDrawn = false;
+const drawOverview = () => { overviewDrawn = true; pick(pickI); drawSparks(); };
+
+// ---------- tabs ----------
+// View ids are v-<tab>, so the browser never jumps to them on its own.
+const views = new Map(all('.view').map(v => [v.id.slice(2), v])), tabLinks = all('#tabs a'), pill = $('tabs').querySelector('.pill');
+const movePill = a => { pill.style.left = a.offsetLeft + 'px'; pill.style.width = a.offsetWidth + 'px'; };
+let current;
+function route() {
+  const id = decodeURIComponent(location.hash.slice(1)), el = id ? document.getElementById(id) : null;
+  const view = views.get(id) || el?.closest('.view') || views.get('overview');
+  if (view !== current) {
+    current?.classList.remove('on'); view.classList.add('on'); current = view; scrollTo(0, 0);
+    const a = tabLinks.find(x => x.dataset.id === view.id.slice(2)); tabLinks.forEach(x => x.classList.toggle('on', x === a)); movePill(a); a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (view.id === 'v-overview') drawOverview();
+    countUp(view);
+  }
+  if (el?.classList.contains('card')) requestAnimationFrame(() => { el.scrollIntoView({ block: 'start' }); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); });
+}
+addEventListener('hashchange', route);
+addEventListener('resize', () => movePill(tabLinks.find(x => x.classList.contains('on'))));
+document.fonts.ready.then(() => movePill(tabLinks.find(x => x.classList.contains('on'))));
+
+// ---------- theme ----------
+const ICON = { moon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>',
+  sun: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>' };
+const setThemeIcon = () => { const dark = document.documentElement.dataset.theme === 'dark'; $('theme').innerHTML = dark ? ICON.sun : ICON.moon; $('theme').title = dark ? 'Light theme' : 'Dark theme'; };
+setThemeIcon();
+$('theme').onclick = () => { const r = document.documentElement; r.dataset.theme = localStorage.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; setThemeIcon();
+  drawn.forEach(c => c._c.draw()); if (overviewDrawn) { drawHero(); drawSparks(); } };
+
+// ---------- refresh ----------
+// Asks the site's /api/refresh to start the data run (shared 10-minute cooldown), then waits for new data.
+const toast = $('toast'), btn = $('refresh'); let toastT;
+const say = (html, sticky) => { toast.innerHTML = html; toast.classList.add('show'); clearTimeout(toastT); if (!sticky) toastT = setTimeout(() => toast.classList.remove('show'), 7000); };
 async function waitForNewData() {
   for (let i = 0; i < 40; i++) {           // up to 20 minutes
     await new Promise(r => setTimeout(r, 30000));
     const h = await fetch('data/data.json', { method: 'HEAD', cache: 'no-store' });   // headers only; the 677 KB file is read once it changed
     if (etag0 && h.headers.get('etag') === etag0) continue;
     const g = (await (await fetch('data/data.json', { cache: 'no-store' })).json()).generatedAt;
-    if (g !== data.generatedAt) { say(`New data from ${utc(g)}. <a href="">Reload</a>`); return; }
+    if (g !== data.generatedAt) { say(`New data from ${utc(g)}. <a href="">Reload</a>`, true); return; }
   }
   say('The refresh is taking longer than usual. Try reloading in a few minutes.');
 }
@@ -394,11 +491,13 @@ btn.onclick = async () => {
   try {
     const r = await fetch('api/refresh', { method: 'POST' });
     const j = r.headers.get('content-type')?.includes('json') ? await r.json() : {};
-    if (r.status === 202) { say('Refresh started. New data in about 3 minutes; this page will tell you.'); return waitForNewData(); }
-    if (r.status === 409) { say('A refresh is already running. This page will tell you when the data is new.'); return waitForNewData(); }
+    if (r.status === 202) { say('Refresh started. New data in about 2 minutes; this page will tell you.', true); return waitForNewData(); }
+    if (r.status === 409) { say('A refresh is already running. This page will tell you when the data is new.', true); return waitForNewData(); }
     if (r.status === 429) say(`Refreshed less than 10 minutes ago. Next refresh possible in ${Math.ceil(j.retryInSeconds / 60)} min.`);
     else if (r.status === 404 || r.status === 501) say('Refresh works on the live site only.');
     else say('Refresh is unavailable right now. Data still refreshes daily at 08:00 UTC.');
   } catch { say('Refresh is unavailable right now. Data still refreshes daily at 08:00 UTC.'); }
   btn.disabled = false;
 };
+
+route();
