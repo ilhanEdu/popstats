@@ -27,6 +27,53 @@ const hourF = t => { const d = new Date(t); return `${d.getUTCDate()} ${M[d.getU
 const timeF = t => new Date(t).toISOString().slice(11, 19) + ' UTC';
 const xFmt = { day: dayF, hour: hourF, filled_at: timeF };
 
+// ---------- derived ratios (computed here from the datasets above; no extra API calls) ----------
+// Complete days only: a daily row counts once its whole day (candle 16:00 to 16:00 UTC, or UTC day) has passed.
+const isDone = (r, asOf) => Date.parse(r.day) + 864e5 <= Date.parse(asOf);
+const doneRows = k => D[k].rows.filter(r => isDone(r, D[k].asOf));
+const T = r => Date.parse(r.day);
+const mean = a => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+const sumBy = (a, f) => a.reduce((s, r) => s + (f(r) || 0), 0);
+const roll = (a, i, n, f) => i + 1 < n ? null : sumBy(a.slice(i + 1 - n, i + 1), f);
+{
+  const hist = doneRows('Protocol history'), vol = new Map(hist.map(r => [r.day, r.total_volume]));
+  const fees = doneRows('Fees and liquidations').filter(r => vol.get(r.day) > 0).map(r => ({ ...r, volume: vol.get(r.day), rebates_abs: Math.abs(r.rebates_paid) }));
+  const fi = new Map(fees.map((r, i) => [r.day, i]));
+  const rows = hist.map((r, i) => {
+    const o = { day: r.day, volume: r.total_volume, btc_share_pct: r.total_volume ? r.btc / r.total_volume * 100 : null, momentum: null, take_rate_7d_bps: null,
+      rebate_rate_7d_bps: null, net_take_rate_7d_bps: null, rebates_pct_of_fees_7d: null, liquidations_bps_7d: null };
+    const v7 = roll(hist, i, 7, x => x.total_volume), v30 = roll(hist, i, 30, x => x.total_volume);
+    o.momentum = v7 != null && v30 ? (v7 / 7) / (v30 / 30) : null;
+    const j = fi.get(r.day);
+    if (j != null && j >= 6) {
+      const fv = roll(fees, j, 7, x => x.volume);
+      o.take_rate_7d_bps = roll(fees, j, 7, x => x.fees) / fv * 1e4;
+      o.rebate_rate_7d_bps = roll(fees, j, 7, x => x.rebates_abs) / fv * 1e4;
+      o.net_take_rate_7d_bps = roll(fees, j, 7, x => x.net_fee_revenue) / fv * 1e4;
+      const f7 = roll(fees, j, 7, x => x.fees);
+      o.rebates_pct_of_fees_7d = f7 ? roll(fees, j, 7, x => x.rebates_abs) / f7 * 100 : null;
+      o.liquidations_bps_7d = roll(fees, j, 7, x => x.liquidation_volume) / fv * 1e4;
+    }
+    return o;
+  });
+  D['Daily ratios'] = { asOf: D['Fees and liquidations'].asOf, source: ['Protocol history', 'Fees and liquidations'], rows, fees };
+
+  // Per-market daily volume -> share of each day's volume in its 5 largest markets, and how many markets traded over $1M.
+  const byDay = new Map();
+  for (const s of Object.keys(D['Market daily'].bySymbol || {})) for (const [t, , v] of D['Market daily'].bySymbol[s]) (byDay.get(t) || byDay.set(t, []).get(t)).push(v || 0);
+  const conc = [...byDay.entries()].sort((a, b) => a[0] - b[0]).filter(([t]) => t + 864e5 <= Date.parse(D['Market daily'].asOf)).map(([t, vs]) => {
+    vs.sort((a, b) => b - a); const all = vs.reduce((a, b) => a + b, 0);
+    return { day: new Date(t).toISOString(), top5_share_pct: all ? vs.slice(0, 5).reduce((a, b) => a + b, 0) / all * 100 : null, markets_over_1m: vs.filter(v => v > 1e6).length, volume: all };
+  });
+  conc.forEach((r, i) => { const a = roll(conc, i, 7, x => x.volume); r.top5_share_7d = a ? conc.slice(i - 6, i + 1).reduce((s, x) => s + x.volume * x.top5_share_pct / 100, 0) / a * 100 : null; });
+  D['Market concentration'] = { asOf: D['Market daily'].asOf, source: D['Market daily'].source, rows: conc };
+
+  const ms = D['Market summary'].rows[0], tvl = D['Bridge custody'].rows[0]?.tvl_usd, vault = D['Liquidity vault'].rows[0], bal = D['Protocol balances'].rows[0];
+  D['Ratios now'] = { asOf: D['Market summary'].asOf, source: ['Market summary', 'Bridge custody', 'Liquidity vault', 'Protocol balances'], rows: [{
+    volume_to_oi: ms.volume_24h_usd / ms.oi_usd, oi_to_tvl: tvl ? ms.oi_usd / tvl : null, vault_to_oi: vault.tvl_usd / ms.oi_usd, insurance_vs_oi_pct: bal.insurance_vs_oi_pct }] };
+}
+const bps = v => v.toFixed(2) + ' bps', xr = v => v.toFixed(2) + 'x';
+
 // ---------- the board ----------
 // counter: [label, dataset, column, format, qualifier, row]   (row -1 = last row)
 // chart:   { t, d, ds, kind, x, y: [[col, label, colourVar, format, type]], fmt, full, range, rows (transform), pick (chart-only subset), cols (table) }
@@ -37,26 +84,29 @@ const S = [
       [['24h volume', 'Market summary', 'volume_24h_usd', usd], ['7d volume', 'Protocol volume', 'volume_7d_usd', usd, 'rolling'], ['30d volume', 'Protocol volume', 'volume_30d_usd', usd, 'rolling'],
         ['BTC share', 'Market summary', 'btc_volume_share_pct', pct(1), 'of 24h volume'], ['Funding (hourly)', 'Market summary', 'avg_funding_hourly_pct', pct(4), r => `OI-weighted, ${r.avg_funding_apr_pct.toFixed(1)}% APR`]]],
     cards: [
-      { t: 'Daily volume by asset', ds: 'Protocol history', kind: 'bar', stack: 1, x: 'day', full: 1, range: 1, fmt: usd,
+      { t: 'Daily volume by asset', ds: 'Protocol history', kind: 'bar', stack: 1, hv: ['total_volume'], x: 'day', full: 1, range: 1, fmt: usd,
         y: [['btc', 'BTC', '--c2'], ['eth', 'ETH', '--c1'], ['sol', 'SOL', '--c3'], ['other', 'Other markets', '--other']] },
       { t: 'Cumulative volume since launch', ds: 'Protocol history', kind: 'area', x: 'day', fmt: usd, y: [['cumulative_volume', 'Cumulative volume']] },
       { t: 'Daily volume vs 7d average', ds: 'Protocol history', kind: 'mix', x: 'day', range: 1, fmt: usd,
         y: [['total_volume', 'Daily volume', '--c1', , 'bar'], ['avg_7d_volume', '7d average', '--c2', , 'line']] },
-      { t: 'Markets live over time', ds: 'Protocol history', kind: 'step', x: 'day', tall: 1, fmt: int, y: [['live_markets', 'Markets live']] },
+      { t: 'Markets live over time', ds: 'Protocol history', kind: 'step', diff: 1, x: 'day', tall: 1, fmt: int, y: [['live_markets', 'Markets live']] },
       { t: 'Volume share', d: 'Share of 24h volume, top 8 markets', ds: 'Volume share', kind: 'hbar', x: 'market', fmt: pct(1),
         rows: rows => { const s = rows.reduce((a, r) => a + r.volume_24h_usd, 0); return rows.map(r => ({ ...r, share_pct: r.volume_24h_usd / s * 100 })); },
         y: [['share_pct', 'Share of 24h volume']], cols: [['market', 'Market', sym], ['volume_24h_usd', '24h volume', usd], ['share_pct', 'Share', pct(1)]] },
       { t: 'Depositor accounts', d: 'Wallets that deposited through the PopDEX bridges. Not the same as traders.', ds: 'Bridge depositors', kind: 'panels', x: 'day', full: 1, range: 1, fmt: int,
         y: [['accounts_total', 'Accounts, running total', '--c1', , 'line'], ['new_accounts', 'New accounts per day', '--c2', , 'bar']] },
+      { t: 'Volume momentum', d: '7-day average daily volume / 30-day average. Above 1.00 means volume is speeding up.', ds: 'Daily ratios', kind: 'line', x: 'day', range: 1, diff: 1, fmt: xr,
+        y: [['momentum', 'Momentum']] },
+      { t: 'BTC share of daily volume', ds: 'Daily ratios', kind: 'line', x: 'day', range: 1, diff: 1, fmt: pct(1), y: [['btc_share_pct', 'BTC share', '--c2']] },
     ] },
   { id: 'markets', h: 'Markets', lede: 'Volume, open interest, 24h movers and spreads across the listed futures.',
     cards: [
       { t: 'Compare markets', d: 'Pick up to 4 markets. Daily candles, 16:00 to 16:00 UTC.', ds: 'Market daily', kind: 'line', x: 'day', full: 1, range: 1, compare: 1, fmt: usd, y: [] },
       { t: 'Volume by market', d: '24h volume, top 20 of all markets', ds: 'Markets', kind: 'hbar', x: 'symbol', fmt: usd, pick: top('volume_24h_usd'), y: [['volume_24h_usd', '24h volume']] },
       { t: 'Open interest by market', d: 'Top 20 of all markets', ds: 'Markets', kind: 'hbar', x: 'symbol', fmt: usd, pick: top('oi_usd'), y: [['oi_usd', 'Open interest']] },
-      { t: '24h movers', d: '10 biggest gainers and 10 biggest losers, % change', ds: '24h movers', kind: 'hbar', sign: 1, x: 'symbol', fmt: spct(2), ax: v => (v > 0 ? '+' : '') + v + '%',
+      { t: '24h movers', d: '10 biggest gainers and 10 biggest losers, % change', ds: '24h movers', kind: 'hbar', sign: 1, hl: 'top gainer', x: 'symbol', fmt: spct(2), ax: v => (v > 0 ? '+' : '') + v + '%',
         pick: rows => { const s = [...rows].sort((a, b) => b.change_24h_pct - a.change_24h_pct); return [...s.slice(0, 10), ...s.slice(-10)]; }, y: [['change_24h_pct', '24h change']] },
-      { t: 'Spread by market', d: 'Best bid to best ask in basis points, 20 widest', ds: 'Order book', kind: 'hbar', x: 'symbol', fmt: dp(1), pick: top('spread_bps'), y: [['spread_bps', 'Spread (bps)']],
+      { t: 'Spread by market', d: 'Best bid to best ask in basis points, 20 widest', ds: 'Order book', kind: 'hbar', hl: 'widest', x: 'symbol', fmt: dp(1), pick: top('spread_bps'), y: [['spread_bps', 'Spread (bps)']],
         cols: [['symbol', 'Market', sym], ['spread_bps', 'Spread (bps)', dp(1)], ['bid', 'Bid', price], ['ask', 'Ask', price], ['bid_size', 'Bid size', price], ['ask_size', 'Ask size', price]] },
       { t: 'Markets table', ds: 'Markets', kind: 'table', full: 1, search: 1,
         cols: [['symbol', 'Market', sym], ['last_price', 'Price', price], ['change_24h', '24h', v => spct(2)(v * 100), v => v >= 0 ? 'up' : 'dn'], ['volume_24h_usd', '24h volume', usd],
@@ -66,15 +116,17 @@ const S = [
         rows: rows => { const m = new Map(); for (const r of rows) { const d = m.get(r.day) || m.set(r.day, { day: r.day, oi_usd: 0, markets: 0 }).get(r.day); d.oi_usd += r.oi_usd; d.markets++; } return [...m.values()]; },
         tableRows: rows => [...rows].sort((a, b) => b.day.localeCompare(a.day) || b.oi_usd - a.oi_usd), search: 1,
         cols: [['symbol', 'Market', sym], ['day', 'Day', dayF], ['oi_usd', 'Open interest', usd], ['funding_rate', 'Funding (bps/h)', v => (v * 1e4).toFixed(3)], ['volume_24h_usd', '24h volume', usd], ['mark_price', 'Mark', price]] },
+      { t: 'Market concentration', d: 'How much of each day\'s volume sits in the 5 largest markets, and how many markets trade over $1M a day', ds: 'Market concentration', kind: 'panels', x: 'day', full: 1, range: 1, diff: 1, fmt: pct(1),
+        y: [['top5_share_7d', 'Top 5 markets, share of volume (7d rolling)', '--c1', pct(1), 'line'], ['markets_over_1m', 'Markets over $1M a day', '--c2', int, 'bar']] },
     ] },
   { id: 'quality', tab: 'Quality', h: 'Market quality', lede: 'Book depth, headroom to the OI caps, funding and the published fee schedule.',
     cards: [
       { t: 'BTC book depth', d: 'Bid and ask notional by distance from mid price (bps)', ds: 'Book depth', kind: 'cbar', x: 'bps_from_mid', xl: v => v + ' bps', fmt: usd,
         y: [['bid_notional', 'Bids', '--up'], ['ask_notional', 'Asks', '--dn']] },
-      { t: 'OI vs per-account cap', d: 'Open interest as % of the per-account OI cap, top 20', ds: 'OI vs cap', kind: 'hbar', x: 'market', fmt: pct(1), pick: top('pct_of_account_cap'), y: [['pct_of_account_cap', '% of per-account cap']],
+      { t: 'OI vs per-account cap', d: 'Open interest as % of the per-account OI cap, top 20', ds: 'OI vs cap', kind: 'hbar', hl: 'closest to its cap', x: 'market', fmt: pct(1), pick: top('pct_of_account_cap'), y: [['pct_of_account_cap', '% of per-account cap']],
         cols: [['market', 'Market', sym], ['oi_usd', 'Open interest', usd], ['per_account_cap', 'Per-account cap', usd], ['pct_of_account_cap', '% of account cap', pct(1)], ['platform_cap', 'Platform cap', usd], ['pct_of_platform_cap', '% of platform cap', pct(2)]] },
-      { t: 'Funding by market (bps/hr)', d: '20 largest rates by size', ds: 'Funding', kind: 'hbar', x: 'symbol', fmt: dp(3), pick: top('funding_bps'), y: [['funding_bps', 'Funding (bps/hr)']] },
-      { t: 'BTC funding rate (bps/hr)', d: 'Hourly, last 30 days', ds: 'BTC funding', kind: 'line', x: 'hour', fmt: dp(3), tall: 1, y: [['funding_bps', 'BTC funding (bps/hr)']] },
+      { t: 'Funding by market (bps/hr)', d: '20 largest rates by size', ds: 'Funding', kind: 'hbar', hl: 'largest', x: 'symbol', fmt: dp(3), pick: top('funding_bps'), y: [['funding_bps', 'Funding (bps/hr)']] },
+      { t: 'BTC funding rate (bps/hr)', d: 'Hourly, last 30 days', ds: 'BTC funding', kind: 'line', diff: 1, x: 'hour', fmt: dp(3), tall: 1, y: [['funding_bps', 'BTC funding (bps/hr)']] },
       { t: 'Funding table', ds: 'Funding', kind: 'table', full: 1, search: 1,
         cols: [['symbol', 'Market', sym], ['funding_bps', 'Funding (bps/hr)', dp(3)], ['interval_hours', 'Interval (h)', int], ['next_funding', 'Next funding', hourF], ['min_rate_bps', 'Min (bps)', dp(0)], ['max_rate_bps', 'Max (bps)', dp(0)]] },
       { t: 'Fee schedule by VIP tier', d: 'Published schedule in bps, not collected revenue', ds: 'Fee schedule', kind: 'cbar', x: 'vip', xl: v => 'VIP ' + v, full: 1, fmt: v => v.toFixed(2) + ' bps',
@@ -91,10 +143,16 @@ const S = [
       { t: 'Daily liquidations', ds: 'Fees and liquidations', kind: 'bar', x: 'day', range: 1, fmt: usd, y: [['liquidation_volume', 'Liquidated', '--c4']] },
       { t: 'Cumulative fees and rebates', ds: 'Fees and liquidations', kind: 'line', x: 'day', fmt: usd,
         y: [['cumulative_fees', 'Fees', '--c1'], ['cumulative_rebates', 'Rebates', '--c2'], ['cumulative_net_fee_revenue', 'Net revenue', '--c3']] },
-      { t: 'Where rebates go', ds: 'Fees and liquidations', kind: 'bar', stack: 1, x: 'day', range: 1, fmt: usd,
+      { t: 'Where rebates go', ds: 'Fees and liquidations', kind: 'bar', stack: 1, hv: 0, x: 'day', range: 1, fmt: usd,
         y: [['maker_rebates', 'Maker rebates', '--c1'], ['referral_rebates', 'Referral rebates', '--c2'], ['builder_fees', 'Builder fees', '--c3'], ['trader_rewards', 'Trader rewards', '--c4']] },
-      { t: 'Net fee revenue', d: 'Fees minus rebates, per day', ds: 'Fees and liquidations', kind: 'bar', stack: 1, x: 'day', range: 1, fmt: usd,
+      { t: 'Net fee revenue', d: 'Fees minus rebates, per day', ds: 'Fees and liquidations', kind: 'bar', stack: 1, hv: ['net_fee_revenue'], diff: 1, x: 'day', range: 1, fmt: usd,
         y: [['net_gain', 'Net gain', '--up'], ['net_loss', 'Net loss', '--dn']] },
+      { t: 'Take rate', d: 'Per $10,000 traded: fees charged, rebates paid back, and what PopDEX keeps. 7-day rolling, in bps.', ds: 'Daily ratios', kind: 'line', x: 'day', full: 1, range: 1, diff: 1, scale: false, fmt: bps,
+        y: [['take_rate_7d_bps', 'Fees', '--c1'], ['rebate_rate_7d_bps', 'Rebates', '--c2'], ['net_take_rate_7d_bps', 'Net, kept by PopDEX', '--c3']] },
+      { t: 'Rebates as % of fees', d: 'Above 100% means PopDEX paid out more than it charged. 7-day rolling.', ds: 'Daily ratios', kind: 'line', x: 'day', range: 1, diff: 1, scale: false, fmt: pct(1),
+        y: [['rebates_pct_of_fees_7d', 'Rebates / fees', '--c2']] },
+      { t: 'Liquidations per $ of volume', d: 'Liquidated volume / traded volume, 7-day rolling, in bps', ds: 'Daily ratios', kind: 'line', x: 'day', range: 1, diff: 1, scale: false, fmt: bps,
+        y: [['liquidations_bps_7d', 'Liquidated / volume', '--c4']] },
     ] },
   { id: 'vault', tab: 'Vault', h: 'Liquidity vault', lede: "The protocol's own market-making capital. The margin buffer and structure come first; the ratios underneath explain them.",
     bands: [[['Margin buffer', 'Vault health', 'buffer_pct', pct(1), 'above maintenance margin'], ['Vault TVL', 'Liquidity vault', 'tvl_usd', usd], ['Vault NAV', 'Liquidity vault', 'nav', dp(4), 'per share'],
@@ -106,12 +164,12 @@ const S = [
       { t: 'Vault margin structure', d: 'Vault equity split by how much margin is used', ds: 'Vault health', kind: 'stack1', x: 'layer', fmt: usd,
         y: [['maintenance_margin', 'Maintenance margin', '--c4'], ['committed_above_floor', 'Committed above floor', '--c2'], ['available_margin', 'Available', '--c3']] },
       { t: 'Vault AUM', ds: 'Vault AUM', kind: 'area', x: 'day', fmt: usd, y: [['vault_aum', 'Vault AUM']] },
-      { t: 'Vault NAV per share (% above 1.00)', ds: 'Vault NAV', kind: 'line', x: 'day', fmt: pct(2), y: [['nav_above_par_pct', 'NAV above 1.00']],
+      { t: 'Vault NAV per share (% above 1.00)', ds: 'Vault NAV', kind: 'line', diff: 1, x: 'day', fmt: pct(2), y: [['nav_above_par_pct', 'NAV above 1.00']],
         cols: [['day', 'Day', dayF], ['nav_per_share', 'NAV per share', dp(6)], ['nav_above_par_pct', '% above 1.00', pct(3)]] },
-      { t: 'Vault 7d PnL', d: 'PnL per point, last 7 days', ds: 'Vault PnL', kind: 'bar', sign: 1, x: 'hour', fmt: usd, y: [['pnl_usd', 'PnL']] },
-      { t: 'LP deposits and withdrawals', d: 'Completed transfers, withdrawals drawn below zero', ds: 'LP flows', kind: 'bar', stack: 1, x: 'day', full: 1, range: 1, fmt: usd,
+      { t: 'Vault 7d PnL', d: 'PnL per point, last 7 days', ds: 'Vault PnL', kind: 'bar', sign: 1, hv: 0, x: 'hour', fmt: usd, y: [['pnl_usd', 'PnL']] },
+      { t: 'LP deposits and withdrawals', d: 'Completed transfers, withdrawals drawn below zero', ds: 'LP flows', kind: 'bar', stack: 1, hv: ['net_usdt'], sum: 'net since the vault opened', x: 'day', full: 1, range: 1, fmt: usd,
         y: [['deposits_usdt', 'Deposits', '--up'], ['withdrawals_usdt', 'Withdrawals', '--dn']] },
-      { t: 'Vault position size by market', d: 'Notional, top 20 of all positions', ds: 'Vault positions', kind: 'hbar', x: 'symbol', full: 1, fmt: usd, pick: top('notional'), y: [['notional', 'Notional']],
+      { t: 'Vault position size by market', d: 'Notional, top 20 of all positions', ds: 'Vault positions', kind: 'hbar', hl: 'largest', x: 'symbol', full: 1, fmt: usd, pick: top('notional'), y: [['notional', 'Notional']],
         cols: [['symbol', 'Market', sym], ['side', 'Side', v => v, v => v === 'Long' ? 'up' : 'dn'], ['qty', 'Quantity', price], ['mark', 'Mark', price], ['notional', 'Notional', usd],
           ['unpnl', 'Unrealised PnL', usd, v => v >= 0 ? 'up' : 'dn'], ['im', 'Initial margin', usd], ['funding', 'Funding', usd]] },
     ] },
@@ -136,13 +194,13 @@ const S = [
 
 // ---------- method notes (how each dataset is built; mirrors engine/fetch.mjs) ----------
 const METHOD = {
-  'Market summary': 'Sums over every market in /public/market/tickers. OI = openInterest × markPrice. BTC share = BTC turnover24h ÷ all turnover24h. Funding = each market\'s rate from /market/funding-rate weighted by its OI; APR = that × 24 × 365.',
+  'Market summary': 'Sums over every market in /public/market/tickers. OI = openInterest × markPrice. BTC share = BTC turnover24h / all turnover24h. Funding = each market\'s rate from /market/funding-rate weighted by its OI; APR = that × 24 × 365.',
   'Markets': 'One row per market from /public/market/tickers: lastPrice, price24hPcnt, turnover24h, openInterest × markPrice, fundingRate, status.',
-  'Order book': 'Best bid and best ask from /public/market/tickers. Spread (bps) = (ask − bid) ÷ mark price × 10,000.',
+  'Order book': 'Best bid and best ask from /public/market/tickers. Spread (bps) = (ask − bid) / mark price × 10,000.',
   'Volume share': 'The 8 markets with the most turnover24h; every other market summed as Other.',
   '24h movers': 'price24hPcnt × 100 for every market.',
   'OI vs cap': 'Each market\'s OI divided by totalNotionalValue (platform cap) and by notionalValue (per-account cap) from /public/market/oi-limit.',
-  'Protocol balances': 'Insurance = equity of the /public/insurance-fund wallets; wallets that are vault subvaults are not counted twice. Cap used = vault totalEquity ÷ vaultCap. Insurance vs OI = insurance ÷ total OI.',
+  'Protocol balances': 'Insurance = equity of the /public/insurance-fund wallets; wallets that are vault subvaults are not counted twice. Cap used = vault totalEquity / vaultCap. Insurance vs OI = insurance / total OI.',
   'Funding': '/market/funding-rate for every market. Rates × 10,000 = bps.',
   'Protocol history': 'Daily candles (16:00 to 16:00 UTC) for every trading market, turnover summed per day. Closed days are cached and a delisted market\'s past volume stays in. 7d average = mean of the last 7 daily totals. All-time = sum of every daily total.',
   'BTC': 'BTCUSDT daily candles: close and turnover.', 'ETH': 'ETHUSDT daily candles: close and turnover.', 'SOL': 'SOLUSDT daily candles: close and turnover.',
@@ -156,9 +214,9 @@ const METHOD = {
   'Liquidity vault': 'The PopDEX Liquidity Vault in /vaults: totalEquity, nav, apr, allTimePnl, vaultCap.',
   'Vault PnL': 'The vault\'s weekPnl series in /vaults.',
   'Vault depositors': 'Every address in /vault/…/depositors and its equity.',
-  'LP concentration': 'Largest depositor\'s equity ÷ total depositor equity, from /vault/…/depositors.',
-  'Vault risk': '7d max drawdown = largest fall from a running peak of NAV (account value ÷ shares) in the Week series of /vault/…/history/portfolio.',
-  'Vault NAV': 'NAV = account value ÷ shares, Month series of /vault/…/history/portfolio. % above 1.00 = (NAV − 1) × 100.',
+  'LP concentration': 'Largest depositor\'s equity / total depositor equity, from /vault/…/depositors.',
+  'Vault risk': '7d max drawdown = largest fall from a running peak of NAV (account value / shares) in the Week series of /vault/…/history/portfolio.',
+  'Vault NAV': 'NAV = account value / shares, Month series of /vault/…/history/portfolio. % above 1.00 = (NAV − 1) × 100.',
   'Vault AUM': 'Account value, Alltime series of /vault/…/history/portfolio.',
   'Vault health': 'From /vault/…/overview. Maintenance margin = mmr × equity. Committed above floor = initialMargin − maintenance margin. Available = availableMargin. Margin buffer = (1 − mmr) × 100.',
   'Vault positions': '/vault/…/positions. Notional = holdQty × markPrice.',
@@ -168,7 +226,10 @@ const METHOD = {
   'Bridge custody': 'USDT.balanceOf(bridge) read on Arbitrum and Morph L2 through public RPC, times PopDEX\'s USDT rate from /public/market/exchange-rates.',
   'Bridge depositors': 'Deposit events of both bridge contracts (eth_getLogs over public RPC). An account counts once, on the UTC day of its first deposit on either chain.',
   'Recorded OI': 'A snapshot of every market\'s OI (openInterest × markPrice), funding, 24h turnover and mark price, taken on the first refresh of each UTC day. Starts on the first recording; never backfilled.',
-  'Market daily': 'Daily candles of every market (close and turnover), the same cached candles behind Protocol history. Index = close ÷ the first close in the chosen range × 100.',
+  'Daily ratios': 'Computed in the page from Protocol history and Fees and liquidations; complete days only. Momentum = mean daily volume of the last 7 days / mean of the last 30. Take rate = fees / volume over the last 7 days × 10,000; rebate rate and net take rate the same with rebates and net revenue. Liquidations per $ = liquidated / volume over 7 days × 10,000. Volume is candle turnover, which can differ from the volume inside perps-metrics.',
+  'Market concentration': 'Computed in the page from Market daily; complete days only. Top 5 share = volume of the 5 largest markets that day / all volume, volume-weighted over 7 days. Markets over $1M = markets whose daily turnover passed $1M.',
+  'Ratios now': 'Computed in the page. Volume / OI = 24h volume / open interest (Market summary). OI / TVL = open interest / Exchange TVL (Bridge custody). Vault / OI = vault TVL / open interest. Insurance / OI from Protocol balances.',
+  'Market daily': 'Daily candles of every market (close and turnover), the same cached candles behind Protocol history. Index = close / the first close in the chosen range × 100.',
 };
 
 // ---------- page ----------
@@ -195,7 +256,25 @@ const counter = ([l, ds, col, f, q, at]) => {
   return `<div><div class="l">${l}${staleHtml(D[ds])}</div><div class="v" title="${ds}: ${col}">${numHtml(r?.[col], f)}</div>${q ? `<div class="q">${typeof q === 'function' ? q(r) : q}</div>` : ''}</div>`;
 };
 const band = (b, i = 0) => `<div class="band${i ? ' sm' : ''}${b.length > 4 ? ' many' : ''}" style="grid-template-columns:repeat(${b.length},1fr)">${b.map(counter).join('')}</div>`;
-const rangeHtml = '<div class="range" title="Date range for every daily chart on the site"><div class="seg" data-g><button data-d="7">7D</button><button data-d="30">30D</button><button data-d="90">90D</button><button data-d="0" class="on">All</button></div><input type="date" data-gf aria-label="From"><span>to</span><input type="date" data-gt aria-label="To"></div>';
+const rangeHtml = '<div class="range" title="Date range for every daily chart on the site"><div class="seg" data-g><button data-d="7">7D</button><button data-d="30">30D</button><button data-d="90" class="on">90D</button><button data-d="0">All</button></div><input type="date" data-gf aria-label="From"><span>to</span><input type="date" data-gt aria-label="To"></div>';
+
+// Headline for a chart card: the latest value and how it moved. Bars: last complete period against the average of the 7 before it. Levels: change over 30 days.
+const chgOf = (v, ref, f, diff) => { if (!diff && ref > 0 && v >= 0) { const p = (v / ref - 1) * 100; return `<span class="chg ${p >= 0 ? 'up' : 'dn'}">${spct(1)(p)}</span>`; }
+  const d = v - ref; return `<span class="chg ${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '+' : ''}${f(d).replace(/%$/, ' pts')}</span>`; };
+const hvHtml = (v, f, q) => `<div class="hv"><b>${numHtml(v, f)}</b><span>${q}</span></div>`;
+const headline = c => {
+  if (c.kind === 'table' || c.compare || c.kind === 'cbar' || c.kind === 'stack1' || c.hv === 0) return '';
+  const d = D[c.ds], [k, , , f0, t0] = c.hv || c.y[0], f = f0 || c.fmt, t = r => Date.parse(r[c.x]);
+  let rows = (c.rows ? c.rows(d.rows) : d.rows).filter(r => r[k] != null);
+  if (c.kind === 'hbar') { const r = (c.pick ? c.pick(rows) : rows)[0]; return r ? hvHtml(r[k], f, `${esc(sym(r[c.x]))} ${c.hl || 'leads'}`) : ''; }
+  if (c.sum) return hvHtml(sumBy(rows, r => r[k]), f, c.sum);
+  const bar = c.kind === 'bar' || c.kind === 'mix' || t0 === 'bar', span = c.x === 'day' ? 864e5 : 36e5;
+  if (bar) rows = rows.filter(r => t(r) + span <= Date.parse(d.asOf));     // complete periods only
+  const last = rows.at(-1); if (!last) return '';
+  const when = c.x === 'day' ? dayF(t(last)).replace(/ \d{4}$/, '') : c.x === 'hour' ? hourF(t(last)) : 'latest';
+  const ref = bar ? mean(rows.slice(-8, -1).map(r => r[k])) : [...rows].reverse().find(r => t(r) <= t(last) - 30 * 864e5)?.[k];
+  return hvHtml(last[k], f, `${when}${ref == null ? '' : ` · ${chgOf(last[k], ref, f, c.diff)} ${bar ? `vs ${span === 864e5 ? '7-day' : '7-hour'} average` : 'in 30 days'}`}`);
+};
 
 $('tabs').insertAdjacentHTML('beforeend', [['overview', 'Overview'], ...S.map(s => [s.id, s.tab || s.h])].map(([id, l]) => `<a href="#${id}" data-id="${id}">${l}</a>`).join(''));
 $('sections').innerHTML = S.map(s => `<section class="view" id="v-${s.id}"><div class="head"><div><h1>${s.h}</h1><p class="lede">${s.lede}</p></div>${s.cards.some(c => c.range) ? rangeHtml : ''}</div>
@@ -203,11 +282,11 @@ $('sections').innerHTML = S.map(s => `<section class="view" id="v-${s.id}"><div 
   <div class="grid">${s.cards.map(c => {
     const id = slug(c.t), tbl = c.kind === 'table';
     return `<article class="card${c.full ? ' full' : ''}${tbl ? ' tbl' : ''}" id="${id}">
-      <h3>${c.t}${staleHtml(D[c.ds])}</h3>${c.d ? `<div class="d">${c.d}</div>` : ''}
+      <h3>${c.t}${staleHtml(D[c.ds])}</h3>${c.d ? `<div class="d">${c.d}</div>` : ''}${headline(c)}
       <div class="bar">${tbl ? '' : '<div class="seg" data-v><button class="on">Chart</button><button>Table</button></div>'}
         ${c.compare ? '<div class="dd" data-pick><button class="ddb"><span></span><i class="car d"></i></button><div class="ddp"><input class="search" placeholder="Search market"><div class="ddl"></div></div></div><div class="seg" data-metric><button class="on" data-m="volume">Volume</button><button data-m="index">Price, indexed to 100</button></div>' : ''}<span class="sp"></span>
         ${c.search ? '<input class="search" placeholder="Search market" data-q>' : ''}
-        ${c.range ? '<div class="seg" data-r><button data-d="30">30D</button><button data-d="90">90D</button><button data-d="0" class="on">All</button></div>' : ''}</div>
+        ${c.range ? '<div class="seg" data-r><button data-d="30">30D</button><button data-d="90" class="on">90D</button><button data-d="0">All</button></div>' : ''}</div>
       ${tbl ? '' : `<div class="chart${c.tall || c.kind === 'hbar' ? ' tall' : ''}"></div>`}<div class="tv"></div>${c.compare ? '<div class="cmp"></div>' : ''}
       <div class="ft">${srcHtml(D[c.ds])}<span class="sp"></span><a data-m>Method</a><a data-csv>CSV</a><a data-json>JSON</a>${tbl ? '' : '<a data-png>PNG</a>'}<a data-link>Link</a></div>
       <div class="method" hidden>${METHOD[c.ds] || ''}<br><span>Fields: <code>${Object.keys(D[c.ds].rows?.[0] || {}).concat(D[c.ds].columns || []).join(', ')}</code></span></div></article>`;
@@ -319,7 +398,7 @@ S.flatMap(s => s.cards).forEach(c => {
   const card = $(slug(c.t)), el = card.querySelector('.chart'), tv = card.querySelector('.tv'), d = D[c.ds];
   if (c.compare) compare(c, card);
   const src = () => c.dyn ? c.dyn() : c.rows ? c.rows(d.rows) : d.rows;
-  c.win = { days: 0, from: null, to: null };
+  c.win = { days: c.range ? 90 : 0, from: null, to: null };   // daily charts open on 90 days
   const rows = () => { const all = src(); if (!isTime(c.x) || !all.length) return all; const w = c.win, t = r => Date.parse(r[c.x]);
     if (w.from != null || w.to != null) return all.filter(r => (w.from == null || t(r) >= w.from) && (w.to == null || t(r) < w.to + 864e5));
     if (!w.days) return all; const end = t(all.at(-1)); return all.filter(r => t(r) > end - w.days * 864e5); };
@@ -423,6 +502,72 @@ $('now').outerHTML = band([['24h volume', 'Market summary', 'volume_24h_usd', us
   ['Exchange TVL', 'Bridge custody', 'tvl_usd', usd, 'USDT in the two bridges'], ['BTC share', 'Market summary', 'btc_volume_share_pct', pct(1), 'of 24h volume'],
   ['Markets live', 'Market summary', 'markets', int], ['Funding (hourly)', 'Market summary', 'avg_funding_hourly_pct', pct(4), r => `OI-weighted, ${r.avg_funding_apr_pct.toFixed(1)}% APR`]]);
 
+// ---------- ratios right now ----------
+$('ratios').outerHTML = band([['24h volume / open interest', 'Ratios now', 'volume_to_oi', xr, 'how fast positions turn over'], ['Open interest / exchange TVL', 'Ratios now', 'oi_to_tvl', xr, 'leverage on deposited USDT'],
+  ['Vault AUM / open interest', 'Ratios now', 'vault_to_oi', xr, 'vault capital per $ of OI'], ['Insurance / open interest', 'Ratios now', 'insurance_vs_oi_pct', pct(1), 'insurance fund cover']], 1);
+
+// ---------- signals: today's reading and where it sits in its own history ----------
+const DRr = D['Daily ratios'].rows, FEr = D['Daily ratios'].fees, MCr = D['Market concentration'].rows;
+const lastOf = (rows, k) => [...rows].reverse().find(r => r[k] != null)?.[k];
+const histOf = (rows, k, n = 90) => rows.filter(r => r[k] != null).slice(-n).map(r => r[k]);
+const liqStress = FEr.map((r, i) => i < 30 ? null : r.liquidation_volume / mean(FEr.slice(i - 30, i).map(x => x.liquidation_volume))).filter(v => v != null);
+const SIG = [
+  { l: 'Volume momentum', what: '7-day average daily volume / 30-day average', v: lastOf(DRr, 'momentum'), f: xr, h: histOf(DRr, 'momentum') },
+  { l: 'Liquidation stress', what: "Last full day's liquidations / the 30-day average", v: liqStress.at(-1), f: xr, h: liqStress.slice(-90) },
+  { l: 'Fee level', what: 'Take rate: fees / volume, 7-day rolling', v: lastOf(DRr, 'take_rate_7d_bps'), f: bps, h: histOf(DRr, 'take_rate_7d_bps') },
+  { l: 'Market concentration', what: 'Share of volume in the 5 largest markets, 7-day rolling', v: lastOf(MCr, 'top5_share_7d'), f: pct(1), h: histOf(MCr, 'top5_share_7d') },
+  { l: 'BTC funding', what: 'BTC funding rate, latest hour', v: D['BTC funding'].rows.at(-1)?.funding_bps, f: v => v.toFixed(3) + ' bps/h', h: D['BTC funding'].rows.map(r => r.funding_bps), unit: 'hours' },
+  { l: 'Leverage', what: 'Open interest / exchange TVL', v: D['Ratios now'].rows[0].oi_to_tvl, f: xr, h: [], none: 'No history yet. PopDEX publishes no open interest history; this site records it daily, so this fills in over time.' },
+];
+const pctile = (h, v) => Math.round(h.filter(x => x < v).length / h.length * 100);
+const svgLine = (vals, w = 240, h = 44) => { const v = vals.filter(x => x != null); if (v.length < 2) return ''; const lo = Math.min(...v), hi = Math.max(...v), s = hi - lo || 1;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${v.map((x, i) => `${(i / (v.length - 1) * w).toFixed(1)},${(h - 3 - (x - lo) / s * (h - 6)).toFixed(1)}`).join(' ')}"/></svg>`; };
+$('signals').innerHTML = SIG.map(s => { const p = s.h.length > 9 && s.v != null ? pctile(s.h, s.v) : null;
+  return `<div class="sig"><div class="l">${s.l}</div><div class="v">${s.v == null ? 'n/a' : numHtml(s.v, s.f)}</div><div class="q">${s.what}</div>
+    ${p == null ? `<div class="none">${s.none || 'Not enough history yet.'}</div>` : `<div class="meter" title="${p}th percentile"><i style="left:${p}%"></i></div>
+    <div class="q">Higher than <b>${p}%</b> of the last ${s.h.length} ${s.unit || 'days'}</div>${svgLine(s.h)}`}</div>`; }).join('');
+
+// ---------- key metrics: last 7 and 30 complete days against the period before (Token Terminal style) ----------
+const HIr = doneRows('Protocol history'), BDr = doneRows('Bridge depositors');
+// [group, label, format, kind, rows, numerator, denominator, scale, anchor]
+const KM = [
+  ['Activity', 'Volume', usd, 'sum', HIr, r => r.total_volume],
+  ['Activity', 'BTC share of volume', pct(1), 'ratio', HIr, r => r.btc, r => r.total_volume, 100],
+  ['Activity', 'Top 5 markets, share of volume', pct(1), 'ratio', MCr, r => r.volume * r.top5_share_pct / 100, r => r.volume, 100],
+  ['Economics', 'Fees', usd, 'sum', FEr, r => r.fees],
+  ['Economics', 'Rebates paid', usd, 'sum', FEr, r => r.rebates_abs],
+  ['Economics', 'Net fee revenue', usd, 'sum', FEr, r => r.net_fee_revenue],
+  ['Economics', 'Take rate (fees / volume)', bps, 'ratio', FEr, r => r.fees, r => r.volume, 1e4],
+  ['Economics', 'Net take rate', bps, 'ratio', FEr, r => r.net_fee_revenue, r => r.volume, 1e4],
+  ['Economics', 'Rebates / fees', pct(1), 'ratio', FEr, r => r.rebates_abs, r => r.fees, 100],
+  ['Risk', 'Liquidated', usd, 'sum', FEr, r => r.liquidation_volume],
+  ['Risk', 'Liquidated / volume', bps, 'ratio', FEr, r => r.liquidation_volume, r => r.volume, 1e4],
+  ['Users', 'New depositor accounts', int, 'sum', BDr, r => r.new_accounts],
+  ['Vault', 'Net LP flows', usd, 'sum', D['LP flows'].rows, r => r.net_usdt, null, 1, BDr.length ? T(BDr.at(-1)) : null],
+  ['Vault', 'Vault NAV return', spct(2), 'return', D['Vault NAV'].rows, r => r.nav_per_share],
+];
+const kmCalc = ([, , , kind, rows, num, den, k = 1, anchor], n, off = 0) => {
+  if (!rows.length) return null;
+  const end = (anchor ?? T(rows.at(-1))) - off * 864e5, start = end - n * 864e5;
+  if (T(rows[0]) > start + 864e5) return null;                                    // not a full window of history
+  if (kind === 'return') { const at = t => [...rows].reverse().find(r => T(r) <= t); const a = at(start), b = at(end); return a && b ? (num(b) / num(a) - 1) * 100 : null; }
+  const w = rows.filter(r => T(r) <= end && T(r) > start), s = sumBy(w, num);
+  return kind === 'sum' ? s : (sumBy(w, den) ? s / sumBy(w, den) * k : null);
+};
+const kmChg = (m, a, b) => {
+  if (a == null || b == null) return '<td class="n mute">n/a</td>';
+  if (m[3] === 'sum') { const p = (a / b - 1) * 100; return b > 0 && a >= 0 ? `<td class="n ${p >= 0 ? 'up' : 'dn'}">${p > 999 ? '>+999%' : spct(1)(p)}</td>` : '<td class="n mute">n/a</td>'; }
+  const d = +(a - b).toFixed(2), unit = m[2] === bps ? ' bps' : ' pts';
+  return `<td class="n ${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '+' : ''}${d.toFixed(2)}${unit}</td>`;
+};
+const kmTrend = m => { const out = []; for (let i = 89; i >= 0; i--) out.push(m[3] === 'sum' ? kmCalc(m, 1, i) : kmCalc(m, 7, i)); return out; };
+let lastGroup = '';
+$('km').innerHTML = `<table><thead><tr><th>Metric</th><th class="n">Last 7d</th><th class="n">vs prior 7d</th><th class="n">Last 30d</th><th class="n">vs prior 30d</th><th class="n">90 days</th></tr></thead><tbody>${KM.map(m => {
+  const g = m[0] !== lastGroup ? `<tr class="grp"><td colspan="6">${(lastGroup = m[0])}</td></tr>` : '';
+  const a7 = kmCalc(m, 7), b7 = kmCalc(m, 7, 7), a30 = kmCalc(m, 30), b30 = kmCalc(m, 30, 30), fm = v => v == null ? 'n/a' : m[2](v);
+  return `${g}<tr><td>${m[1]}</td><td class="n b">${fm(a7)}</td>${kmChg(m, a7, b7)}<td class="n b">${fm(a30)}</td>${kmChg(m, a30, b30)}<td class="n spark">${svgLine(kmTrend(m), 120, 26)}</td></tr>`;
+}).join('')}</tbody></table>`;
+
 const specs = new Map(R('Market specs').map(r => [r.market, r]));
 const TILES = [
   ['growth', 'Growth', 'Last full day', done.at(-1).total_volume, usd, done.slice(-60).map(r => r.total_volume), 'bar'],
@@ -439,7 +584,7 @@ $('tiles').innerHTML = TILES.map(([id, h, l, v, f, s, , extra], i) => `<a class=
 const sparks = TILES.map(([, , , , , s, kind], i) => s && [echarts.init($('sp' + i), null, { renderer: 'svg' }), s, kind]).filter(Boolean);
 const drawSparks = () => sparks.forEach(([ch, s, kind]) => ch.setOption({ animationDuration: 700, animationEasing: 'cubicOut', grid: { left: 0, right: 0, top: 2, bottom: 0 },
   xAxis: { type: 'category', show: false }, yAxis: { type: 'value', show: false, scale: kind === 'line' },
-  series: [{ type: kind, data: s, showSymbol: false, barCategoryGap: '30%', itemStyle: { color: css('--pop'), opacity: .55, borderRadius: [2, 2, 0, 0] }, lineStyle: { width: 2, color: css('--pop') } }] }, true));
+  series: [{ type: kind, data: s, showSymbol: false, barCategoryGap: '30%', itemStyle: { color: css('--pop'), opacity: .8, borderRadius: [2, 2, 0, 0] }, lineStyle: { width: 2, color: css('--pop') } }] }, true));
 addEventListener('resize', () => sparks.forEach(([ch]) => ch.resize()));
 let overviewDrawn = false;
 const drawOverview = () => { overviewDrawn = true; pick(pickI); drawSparks(); };
