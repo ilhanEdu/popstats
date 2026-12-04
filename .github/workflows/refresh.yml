@@ -12,7 +12,7 @@ concurrency:              # never two runs at once: they would share PopDEX's pe
   cancel-in-progress: false
 
 permissions:
-  contents: read
+  contents: write          # only for the keep-alive commit below
 
 jobs:
   refresh:
@@ -47,7 +47,7 @@ jobs:
       - name: Build site
         run: |
           mkdir -p dist/data
-          cp index.html app.js _headers dist/
+          cp index.html 404.html app.js _headers dist/
           cp -r assets dist/
           cp data/data.json dist/data/
 
@@ -58,7 +58,16 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
         run: |
-          npx --yes wrangler@4 pages project list | grep -qw popstats || npx --yes wrangler@4 pages project create popstats --production-branch main
-          printf '%s' "$GITHUB_REPOSITORY" | npx --yes wrangler@4 pages secret put GH_REPO --project-name popstats
-          if [ -n "$GH_DISPATCH_TOKEN" ]; then printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4 pages secret put GH_TOKEN --project-name popstats; fi
-          npx --yes wrangler@4 pages deploy dist --project-name popstats --branch main --commit-dirty=true
+          npx --yes wrangler@4.171.0 pages project list | grep -qw popstats || npx --yes wrangler@4.171.0 pages project create popstats --production-branch main
+          printf '%s' "$GITHUB_REPOSITORY" | npx --yes wrangler@4.171.0 pages secret put GH_REPO --project-name popstats
+          if [ -n "$GH_DISPATCH_TOKEN" ]; then printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4.171.0 pages secret put GH_TOKEN --project-name popstats; fi
+          npx --yes wrangler@4.171.0 pages deploy dist --project-name popstats --branch main --commit-dirty=true
+
+      # GitHub pauses schedules in public repos after 60 days without a commit. An empty commit every 50 days keeps 08:00 UTC running.
+      - name: Keep the daily schedule on
+        if: always()
+        run: |
+          if [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt $((50 * 86400)) ]; then
+            git -c user.name=github-actions -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit --allow-empty -m "Keep the daily refresh scheduled"
+            git push
+          fi

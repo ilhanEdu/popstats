@@ -1,5 +1,6 @@
 // PopDEX Analytics: one spec per Dune card (same 7 sections, same order), rendered from data/data.json.
-const data = await (await fetch('data/data.json', { cache: 'no-cache' })).json();
+const res0 = await fetch('data/data.json', { cache: 'no-cache' }), etag0 = res0.headers.get('etag');
+const data = await res0.json();
 const D = data.datasets;
 const $ = id => document.getElementById(id);
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -18,6 +19,7 @@ const spct = dp => v => (v > 0 ? '+' : '') + v.toFixed(dp) + '%';
 const dp = n => v => v.toFixed(n);
 const price = v => v.toLocaleString('en-US', { maximumSignificantDigits: 6 });
 const sym = s => String(s).replace(/USDT$/, '');
+const esc = v => String(v).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`); // API strings never become HTML
 const utc = iso => new Date(iso).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 const M = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const dayF = t => { const d = new Date(t); return `${d.getUTCDate()} ${M[d.getUTCMonth()]} ${d.getUTCFullYear()}`; };
@@ -175,7 +177,7 @@ $('asof').textContent = utc(data.generatedAt);
 $('toc').innerHTML = S.map(s => `<a href="#${s.id}" title="${s.h}">${s.tab || s.h}</a>`).join('');
 const slug = t => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const srcHtml = d => `<span class="src">Source ${[].concat(d.source).map(s => `<code title="${s}">${s.replace(/0x([0-9a-f]{4})[0-9a-f]{32}([0-9a-f]{4})/i, '0x$1…$2').replace(/\s*\(.*\)$/, '')}</code>`).join('')}</span><span>As of ${utc(d.asOf)}</span>`;
-const staleHtml = d => d?.stale ? `<span class="stale" title="${d.error || ''}">Stale</span>` : '';
+const staleHtml = d => d?.stale ? `<span class="stale" title="${esc(d.error || '')}">Stale</span>` : '';
 
 const counter = ([l, ds, col, f, q, at]) => {
   const rows = D[ds]?.rows || [], r = at === -1 ? rows.at(-1) : rows[0];
@@ -206,7 +208,7 @@ const tip = (c, head) => ({
   trigger: 'axis', axisPointer: { type: c.kind === 'hbar' || c.kind === 'cbar' ? 'shadow' : 'line', lineStyle: { color: css('--muted') }, shadowStyle: { color: css('--grid'), opacity: .6 } },
   backgroundColor: css('--card'), borderColor: css('--line'), textStyle: { color: css('--ink'), fontFamily: 'PopdexSans', fontSize: 13 }, confine: true,
   formatter: ps => { ps = [].concat(ps).filter(p => valOf(p) != null); if (!ps.length) return '';
-    return `<b>${head(ps[0])}</b><br>` + ps.map(p => `${p.marker}${p.seriesName}<b style="float:right;margin-left:18px">${(c.y[p.seriesIndex]?.[3] || c.fmt)(valOf(p))}</b>`).join('<br>'); },
+    return `<b>${esc(head(ps[0]))}</b><br>` + ps.map(p => `${p.marker}${esc(p.seriesName)}<b style="float:right;margin-left:18px">${(c.y[p.seriesIndex]?.[3] || c.fmt)(valOf(p))}</b>`).join('<br>'); },
 });
 const legend = c => c.y.length > 1 ? { top: 0, left: 0, icon: 'roundRect', itemWidth: 10, itemHeight: 10, textStyle: { color: css('--ink'), fontFamily: 'PopdexSans', fontSize: 13 } } : undefined;
 const colour = (c, i) => css(c.y[i][2] || '--c1');
@@ -256,7 +258,7 @@ function table(el, cols, rows, st, q = '') {
   const shown = rows.filter(r => !q || String(r[cols[0][0]]).toLowerCase().includes(q.toLowerCase()));
   if (st.k) shown.sort((a, b) => (a[st.k] > b[st.k] ? 1 : a[st.k] < b[st.k] ? -1 : 0) * st.dir);
   el.innerHTML = `<table><thead><tr>${cols.map(([k, l], i) => `<th data-k="${k}" class="${i ? 'n' : ''}">${l}${st.k === k ? `<i class="car ${st.dir < 0 ? 'd' : 'u'}"></i>` : ''}</th>`).join('')}</tr></thead>
-    <tbody>${shown.map(r => `<tr>${cols.map(([k, , f = v => v, cl], i) => `<td class="${i ? 'n' : 'b'} ${cl && r[k] != null ? cl(r[k]) : ''}">${r[k] == null ? '' : f(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    <tbody>${shown.map(r => `<tr>${cols.map(([k, , f = v => v, cl], i) => `<td class="${i ? 'n' : 'b'} ${cl && r[k] != null ? cl(r[k]) : ''}">${r[k] == null ? '' : esc(f(r[k]))}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
   el.querySelectorAll('th').forEach(th => th.onclick = () => { st.dir = st.k === th.dataset.k ? -st.dir : -1; st.k = th.dataset.k; table(el, cols, rows, st, q); });
 }
 
@@ -275,7 +277,7 @@ function compare(c, card) {   // dynamic series: picked markets, volume or price
   const dd = card.querySelector('[data-pick]'), lbl = dd.querySelector('.ddb span'), q = dd.querySelector('input'), ul = dd.querySelector('.ddl');
   const drawList = () => {
     lbl.textContent = picks.map(sym).join(', ') || 'Pick markets';
-    ul.innerHTML = list.filter(s => s.toLowerCase().includes(q.value.toLowerCase())).map(s => `<div class="ddi${picks.includes(s) ? ' on' : ''}${!picks.includes(s) && picks.length >= 4 ? ' off' : ''}" data-s="${s}"><i></i><b>${sym(s)}</b><span>${usd(markets.get(s).volume_24h_usd)}</span></div>`).join('');
+    ul.innerHTML = list.filter(s => s.toLowerCase().includes(q.value.toLowerCase())).map(s => `<div class="ddi${picks.includes(s) ? ' on' : ''}${!picks.includes(s) && picks.length >= 4 ? ' off' : ''}" data-s="${esc(s)}"><i></i><b>${esc(sym(s))}</b><span>${usd(markets.get(s).volume_24h_usd)}</span></div>`).join('');
   };
   dd.querySelector('.ddb').onclick = e => { e.stopPropagation(); dd.classList.toggle('open'); if (dd.classList.contains('open')) q.focus(); };
   dd.querySelector('.ddp').onclick = e => e.stopPropagation();
@@ -295,7 +297,7 @@ function compare(c, card) {   // dynamic series: picked markets, volume or price
   c.post = rows => { if (metric !== 'index') return rows; const base = {};
     return rows.map(r => { const o = { day: r.day }; for (const s of picks) if (r[s] != null) o[s] = r[s] / (base[s] ??= r[s]) * 100; return o; }); };
   c.after = () => card.querySelector('.cmp').innerHTML = picks.map((s, i) => { const r = markets.get(s);
-    return `<div><div class="l"><i style="background:var(${c.y[i][2]})"></i>${sym(s)}</div><b>$${price(r.last_price)}</b><span class="${r.change_24h >= 0 ? 'up' : 'dn'}">${spct(2)(r.change_24h * 100)}</span>
+    return `<div><div class="l"><i style="background:var(${c.y[i][2]})"></i>${esc(sym(s))}</div><b>$${price(r.last_price)}</b><span class="${r.change_24h >= 0 ? 'up' : 'dn'}">${spct(2)(r.change_24h * 100)}</span>
       <dl><dt>24h volume</dt><dd>${usd(r.volume_24h_usd)}</dd><dt>Open interest</dt><dd>${usd(r.oi_usd)}</dd><dt>Funding</dt><dd>${(r.funding_rate * 1e4).toFixed(3)} bps/h</dd></dl></div>`; }).join('');
   drawList();
 }
@@ -380,8 +382,10 @@ const say = html => { fresh.innerHTML = html; fresh.classList.add('msg'); };
 async function waitForNewData() {
   for (let i = 0; i < 40; i++) {           // up to 20 minutes
     await new Promise(r => setTimeout(r, 30000));
+    const h = await fetch('data/data.json', { method: 'HEAD', cache: 'no-store' });   // headers only; the 677 KB file is read once it changed
+    if (etag0 && h.headers.get('etag') === etag0) continue;
     const g = (await (await fetch('data/data.json', { cache: 'no-store' })).json()).generatedAt;
-    if (g !== data.generatedAt) { say(`New data from ${utc(g)}. <a href="" onclick="location.reload();return false">Reload</a>`); return; }
+    if (g !== data.generatedAt) { say(`New data from ${utc(g)}. <a href="">Reload</a>`); return; }
   }
   say('The refresh is taking longer than usual. Try reloading in a few minutes.');
 }

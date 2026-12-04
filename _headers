@@ -5,3 +5,7 @@
   Cache-Control: no-cache
 /index.html
   Cache-Control: no-cache
+/*
+  X-Frame-Options: DENY
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-UDIi1hr+wS0FlcOdvd3opj1Eo00cq9MBHMFdH4l9rUU='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'
