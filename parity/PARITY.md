@@ -41,3 +41,15 @@ Deposits minus withdrawals ($65,461,650, 304 completed transfers) vs vault `tota
 gap $47k, then $25k an hour later with no new transfers. `totalEquity` is live and `allTimePnl` updates on its
 own schedule, so the gap is timing inside PopDEX's API, not missing flows. Ruled out: the USD rate
 (makes it $105k) and leader profit share ($0 on every withdrawal).
+
+## Re-running the data audit
+
+Three scripts check the live site's numbers against the sources, written apart from `engine/fetch.mjs`. Each takes an optional `data/data.json` path; with none it reads the live site.
+
+| Script | Checks | Cost |
+|---|---|---|
+| `node parity/audit-popdex.mjs` | fee totals, fee days, candle days vs perps-metrics, BTC/ETH/SOL candles, the peer table's PopDEX row, right-now numbers. Exits 1 on any mismatch. | ~40 PopDEX calls, ~20 s |
+| `node parity/audit-peers.mjs` | Aster and edgeX daily volume re-swept for 8 UTC days; DefiLlama fees and OI now vs the site | ~850 Aster/edgeX calls, ~2 min |
+| `python3 parity/audit-page.py` | the numbers app.js derives (ratios, This week, Key metrics, signals), to compare with the page | no calls |
+
+Expected: candle volume runs 0.1-0.2% above perps-metrics volume; "now" rows drift with the market; DefiLlama revises its latest day.
