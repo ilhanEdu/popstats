@@ -1,0 +1,42 @@
+{
+ "asOf": "2026-12-05T01:34:48Z",
+ "vol24h": {
+  "Hyperliquid": 19835700423.774734,
+  "Aster": 4506989517.91,
+  "Lighter": 3917074303.2699137,
+  "edgeX": 4055881762.376851
+ },
+ "notes": {
+  "Hyperliquid": "info metaAndAssetCtxs dayNtlVlm, core perps only (no HIP-3 builder dexs)",
+  "Aster": "fapi ticker/24hr quoteVolume",
+  "Lighter": "api/v1/exchangeStats daily_usd_volume",
+  "edgeX": "v2 getTicker value, 199 contracts"
+ },
+ "llama": {
+  "PopDEX": {
+   "fees24h": 285598,
+   "fees30d": 2849830,
+   "oi": 118753823
+  },
+  "Hyperliquid": {
+   "fees24h": 9056954,
+   "fees30d": 117782663,
+   "oi": 5528308113
+  },
+  "Aster": {
+   "fees24h": 323148,
+   "fees30d": 5380711,
+   "oi": 860379626
+  },
+  "edgeX": {
+   "fees24h": 0,
+   "fees30d": 2064994,
+   "oi": 106272419
+  },
+  "Lighter": {
+   "fees24h": 965814,
+   "fees30d": 9857517,
+   "oi": 448264938
+  }
+ }
+}

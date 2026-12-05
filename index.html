@@ -12,7 +12,7 @@
   --c1:#645aff;--c2:#f2a600;--c3:#00b894;--c4:#c2185b;--other:#b9b7c9;--up:#0f9e62;--dn:#d9462b;--ease:cubic-bezier(.2,.8,.2,1)}
 [data-theme=dark]{--bg:#07070a;--card:#0f0f15;--card2:#17171f;--ink:#f6f5ff;--muted:#9c9ab0;--line:#2c2c38;--grid:#1b1b23;--pop:#8b84ff;--pop-soft:#1b1930;
   --c1:#8b84ff;--c2:#d28e05;--c3:#00a888;--c4:#c2185b;--other:#4a4858;--up:#2ee59d;--dn:#ff7a59}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 PopdexSans,-apple-system,sans-serif;font-variant-numeric:tabular-nums}
 button{font:inherit;font-size:14px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:7px 13px;cursor:pointer;transition:background .16s var(--ease),border-color .2s var(--ease),transform .14s var(--ease)}
 button:hover{background:var(--card2)}button:active{transform:scale(.975)}
@@ -83,6 +83,45 @@ h2.sub{font-size:24px;font-weight:800;letter-spacing:-.01em;margin:44px 0 0}
 .km th{cursor:default}.km th,.km td{padding:10px 16px}.km td:first-child{font-weight:500}
 .km .grp td{font-size:13px;font-weight:700;color:var(--muted);background:var(--card2);padding:6px 16px}
 .km .spark svg{display:inline-block;width:120px;height:26px;vertical-align:middle}.km .mute{color:var(--muted)}
+
+/* overview: headline, story, peers, week */
+.lead{padding:56px 0 4px;max-width:1180px}
+.lead h1{font-size:clamp(34px,4.4vw,60px);line-height:1.06;letter-spacing:-.03em}
+.lead h1 em{font-style:normal;color:var(--pop)}
+.lead .lede{margin-top:14px}
+#strip .band{margin-top:32px}
+.say{font-size:15px;line-height:1.5;margin-top:6px;flex:1}   /* grows so both story charts start at the same height */
+.story .chart{height:330px}
+.story .ft a{color:var(--pop);font-weight:700;text-decoration:none}
+.pt{padding:6px 0 0;margin-top:20px}
+.ptw{overflow-x:auto}
+.pt table{min-width:900px;font-size:16px}
+.pt th,.pt td{padding:15px 24px;border-bottom:1px solid var(--grid)}
+.pt thead th{position:static;cursor:default;border-bottom:1px solid var(--line);padding-top:12px;padding-bottom:12px}
+.pt thead th:hover{color:var(--muted)}
+.pt td:first-child{font-weight:500}
+.pt tbody tr:last-child td{border-bottom:0}
+.m{display:grid;grid-template-columns:1fr 84px;align-items:center;gap:14px}
+.m>span{text-align:right}
+.m>i{display:block;height:8px;border-radius:4px;background:var(--card2);overflow:hidden}
+.m>i>b{display:block;height:100%;border-radius:4px;background:var(--other)}
+thead .m>i{background:none}
+.pt .na{color:var(--muted)}
+.pt tr.me td{background:var(--pop-soft);font-weight:700}
+.pt tr.me .m>i>b{background:var(--pop)}
+.pt tbody tr.me:hover td{background:var(--pop-soft)}
+.pt .ft{margin:0;padding:14px 24px;border-top:1px solid var(--line)}.pt .ft a{color:var(--ink)}
+.pt .method{margin:0 24px 18px}
+.ax{color:var(--muted)}.ax::before{content:"≈ "}
+.wk{display:grid;grid-template-columns:repeat(5,1fr);gap:16px;margin-top:16px}
+.wk .chg.flat{color:var(--ink)}
+.dots{padding:0;margin-top:16px}
+.dr{display:grid;grid-template-columns:240px 170px 1fr;align-items:center;gap:24px;padding:16px 24px;border-top:1px solid var(--line)}
+.dr:first-child{border-top:0}
+.dr .l{font-size:17px;font-weight:700}.dr .q{font-size:13px;color:var(--muted)}
+.dr .v{font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.15}.dr .rk{font-size:13px;color:var(--pop);font-weight:700}
+.dr svg{display:block;overflow:visible}.dr .plot{min-width:0}
+.dr .miss{font-size:12px;color:var(--muted);text-align:right}
 
 /* counters */
 .band{display:grid;border:1px solid var(--line);border-radius:18px;background:var(--card);margin-top:24px;overflow:hidden}
@@ -156,10 +195,11 @@ footer a{color:var(--ink)}
   .top .wrap{flex-wrap:wrap;height:auto;padding-top:12px;gap:12px 16px}.tabs{order:9;width:100%;margin-bottom:10px}
   .strip{grid-template-columns:repeat(3,1fr)}.strip button{box-shadow:-1px 0 0 var(--line),0 1px 0 var(--line)}
   .strip button.on:first-child,.strip button.on:last-child{border-radius:0}
-  .tiles{grid-template-columns:repeat(2,1fr)}.band.many{grid-template-columns:repeat(3,1fr)!important}.band.many>div:nth-child(5):last-child{grid-column:span 2}}
-@media (max-width:1000px){.sigs{grid-template-columns:1fr 1fr}.cmp{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.band,.band.many{grid-template-columns:repeat(2,1fr)!important}
+  .tiles{grid-template-columns:repeat(2,1fr)}.wk{grid-template-columns:repeat(6,1fr)}.wk>div{grid-column:span 2}.wk>div:nth-child(n+4){grid-column:span 3}.dr{grid-template-columns:200px 150px 1fr}.band.many{grid-template-columns:repeat(3,1fr)!important}.band.many>div:nth-child(5):last-child{grid-column:span 2}}
+@media (max-width:1000px){.sigs{grid-template-columns:1fr 1fr}.dr{grid-template-columns:1fr 150px}.dr>div:last-child{grid-column:1/-1}.cmp{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.band,.band.many{grid-template-columns:repeat(2,1fr)!important}
   .band>div:last-child:nth-child(odd),.band.many>div:nth-child(5):last-child{grid-column:span 2}h1{font-size:38px}.range input,.range>span{display:none}}
-@media (max-width:560px){.sigs{grid-template-columns:1fr}.hv b{font-size:23px}h1{font-size:32px}.lede{font-size:15px}.head{padding-top:28px}
+@media (max-width:560px){.sigs{grid-template-columns:1fr}.wk{grid-template-columns:1fr 1fr}.wk>div:nth-child(n){grid-column:auto}.wk .v{font-size:24px}.wk>div:last-child:nth-child(odd){grid-column:span 2}.lead{padding-top:32px}
+  .dr{grid-template-columns:1fr auto;gap:4px 16px;padding:16px}.dr>div:last-child{grid-column:1/-1}.pt th,.pt td{padding:12px 14px}.story .chart{height:280px}.hv b{font-size:23px}h1{font-size:32px}.lede{font-size:15px}.head{padding-top:28px}
   #refresh>span:first-child{display:none}#refresh{padding:5px}
   .strip{grid-template-columns:repeat(2,1fr)}.strip .v{font-size:22px}.hero{padding:10px 8px 12px}.hero .chart{height:300px}
   .tiles{grid-template-columns:1fr 1fr;gap:10px}.tile{padding:14px}.tile .v{font-size:20px}.tile .spark,.tile dl,.tile .go{display:none}.tile h3{font-size:16px}.band>div{padding:14px 16px}.band .v{font-size:25px}.band.sm .v{font-size:21px}
@@ -179,20 +219,48 @@ footer a{color:var(--ink)}
 <div id="toast" role="status"></div>
 <main class="wrap">
   <section class="view" id="v-overview">
-    <div class="head"><div><h1>PopDEX Analytics</h1><p class="lede">The perpetual DEX on Morph Tachyon, from public data.</p></div></div>
-    <div class="strip" id="pick"></div>
-    <div class="hero"><div class="bar"><span class="sp"></span><div class="seg" id="hrange"><button data-d="30">30D</button><button data-d="90">90D</button><button data-d="0" class="on">All</button></div></div><div class="chart" id="big"></div></div>
-    <h2 class="sub">Right now</h2>
-    <div class="band" id="now"></div>
+    <div class="lead"><h1 id="headline">PopDEX Analytics</h1><p class="lede" id="headsub"></p></div>
+    <div id="strip"></div>
     <div id="ratios"></div>
+    <h2 class="sub">The story so far</h2>
+    <p class="lede">Every pin on these charts is found in the data, not written in by hand.</p>
+    <div class="grid story">
+      <article class="card" id="story-volume"><h3>Daily volume, by asset</h3><div class="hv"><b id="sv-v"></b></div><div class="say" id="sv-say"></div><div class="chart" id="sv-chart"></div>
+        <div class="ft"><span>Source <code>/public/market/candles</code>, every market, daily</span><span class="sp"></span><a href="#growth">Open Growth</a></div></article>
+      <article class="card" id="story-net"><h3>Net fee revenue, cumulative</h3><div class="hv"><b id="sn-v"></b></div><div class="say" id="sn-say"></div><div class="chart" id="sn-chart"></div>
+        <div class="ft"><span>Source <code>/public/perps-metrics</code>, fees minus rebates</span><span class="sp"></span><a href="#fees">Open Fees</a></div></article>
+    </div>
+    <h2 class="sub">Against the field</h2>
+    <p class="lede" id="peer-sub"></p>
+    <div class="card pt" id="peer-card"><div class="ptw" id="peer-table"></div><div class="ft" id="peer-ft"></div><div class="method" hidden></div></div>
+    <h2 class="sub">This week</h2>
+    <p class="lede">Last 7 complete days against the 7 before.</p>
+    <div class="wk" id="week"></div>
     <h2 class="sub">Signals</h2>
     <p class="lede">Where today's reading sits in its own recent history. Descriptions of the data, not trading advice.</p>
     <div class="sigs" id="signals"></div>
     <h2 class="sub">Key metrics</h2>
-    <p class="lede">Last 7 and 30 complete days against the period before. Sums show % change; rates and shares show the change in points.</p>
+    <p class="lede">Last 30 complete days against the 30 before, and the total since launch. Sums show % change; rates and shares show the change in points.</p>
     <div class="km" id="km"></div>
     <h2 class="sub">Explore</h2>
     <div class="tiles" id="tiles"></div>
+  </section>
+  <section class="view" id="v-peers">
+    <div class="head"><div><h1>Peers</h1><p class="lede">PopDEX next to four perp DEXs at the same moment: Hyperliquid, Aster, Lighter and edgeX. Each exchange's own API for volume, DefiLlama for open interest and fees.</p></div></div>
+    <div class="card pt" id="peer-card2"><div class="ptw" id="peer-table2"></div><div class="ft" id="peer-ft2"></div><div class="method" hidden></div></div>
+    <div id="peer-more">
+    <h2 class="sub">Where PopDEX stands</h2>
+    <p class="lede">One dot per exchange, PopDEX in purple. Sizes use a log scale because Hyperliquid trades about 15 times PopDEX.</p>
+    <div class="card dots" id="dots"></div>
+    <h2 class="sub">Last 30 UTC days</h2>
+    <p class="lede" id="pc-note"></p>
+    <div class="grid pcg">
+      <article class="card"><h3>Volume / open interest</h3><div class="d">How many times open interest turned over each day</div><div class="chart" id="pc-turn"></div></article>
+      <article class="card"><h3>Fees / volume</h3><div class="d">Take rate, fees and volume from the same UTC day</div><div class="chart" id="pc-take"></div></article>
+      <article class="card"><h3>Daily volume</h3><div class="d">Each exchange's own data, summed per UTC day</div><div class="chart" id="pc-vol"></div></article>
+      <article class="card"><h3>Open interest</h3><div class="d">DefiLlama's daily value</div><div class="chart" id="pc-oi"></div></article>
+    </div>
+    </div>
   </section>
   <div id="sections"></div>
   <footer>Data from <code>api.popdex.xyz</code> and the PopDEX bridge contracts on Arbitrum and Morph L2. Built by <a href="https://x.com/ilhanEdu">@ilhanEdu</a>.

@@ -1,0 +1,83 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PopDEX Analytics · mockup A Briefing</title><link rel="stylesheet" href="../assets/fonts.css">
+<style>
+:root{--bg:#fbfaff;--card:#fff;--card2:#f4f3fc;--ink:#14121f;--muted:#5d5a72;--line:#e2e0f0;--grid:#eeedf6;--pop:#645aff;--up:#0f9e62;--dn:#d9462b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 PopdexSans,sans-serif;font-variant-numeric:tabular-nums}
+.wrap{padding:0 clamp(20px,4vw,64px)}
+.bar{border-bottom:1px solid var(--line);background:var(--bg)}.bar .wrap{display:flex;align-items:center;gap:28px;height:64px}
+.bar img{height:22px}.bar nav{display:flex;gap:4px;font-weight:500;color:var(--muted)}.bar nav span{padding:6px 12px;border-radius:10px}.bar nav .on{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.bar .sp{flex:1}.bar .upd{font-size:14px;color:var(--muted)}
+.lede{padding:56px 0 8px;max-width:1100px}
+.lede h1{font-size:clamp(34px,4.2vw,58px);line-height:1.06;letter-spacing:-.03em;font-weight:800;margin:0}
+.lede h1 em{font-style:normal;color:var(--pop)}
+.lede p{margin:14px 0 0;color:var(--muted);font-size:17px}
+.strip{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid var(--line);border-radius:20px;background:var(--card);margin:32px 0 0}
+.strip div{padding:20px 24px;border-left:1px solid var(--line)}.strip div:first-child{border:0}
+.strip b{display:block;font-size:30px;font-weight:800;letter-spacing:-.02em}.strip span{font-size:14px;color:var(--muted)}
+h2{font-size:30px;letter-spacing:-.02em;margin:64px 0 4px;font-weight:800}.sub{color:var(--muted);margin:0 0 20px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}
+.card h3{margin:0;font-size:15px;font-weight:500;color:var(--muted)}.card .big{font-size:34px;font-weight:800;letter-spacing:-.02em;margin:2px 0 0}
+.card .say{font-size:15px;margin:6px 0 0}.chart{height:300px;margin-top:12px}
+.src{font-size:13px;color:var(--muted);margin-top:10px}
+table{width:100%;border-collapse:collapse}th{font-size:13px;font-weight:500;color:var(--muted);text-align:right;padding:10px 16px;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}td{padding:14px 16px;text-align:right;border-bottom:1px solid var(--grid);font-size:17px}
+tr.me td{background:#f5f4ff;font-weight:700}tr:last-child td{border-bottom:0}
+.cell{display:flex;align-items:center;justify-content:flex-end;gap:10px}.cell i{display:block;height:8px;border-radius:4px;background:#d9d7ea}tr.me .cell i{background:var(--pop)}
+.na{color:var(--muted);font-weight:400}
+.wk{display:grid;grid-template-columns:repeat(5,1fr);gap:20px}
+.wk .card b{display:block;font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:4px}
+.ch{font-weight:700;font-size:15px}.up{color:var(--up)}.dn{color:var(--dn)}
+.miss{font-size:12px;color:var(--muted)}
+footer{color:var(--muted);font-size:14px;padding:56px 0 48px}
+</style></head><body>
+<header class="bar"><div class="wrap"><img src="../assets/logo.svg" alt="PopDEX"><nav><span class="on">Overview</span><span>Peers</span><span>Growth</span><span>Markets</span><span>Quality</span><span>Fees</span><span>Vault</span><span>BTC</span></nav><span class="sp"></span><span class="upd" id="upd"></span></div></header>
+<main class="wrap">
+  <section class="lede"><h1 id="head"></h1><p id="headSub"></p></section>
+  <div class="strip" id="strip"></div>
+
+  <h2>The story so far</h2><p class="sub">Every pin is found in the data, not written in by hand.</p>
+  <div class="two">
+    <div class="card"><h3>Daily volume, by asset</h3><div class="big" id="volBig"></div><div class="say" id="volSay"></div><div class="chart" id="vol"></div><div class="src">PopDEX daily candles, all markets, 16:00 to 16:00 UTC</div></div>
+    <div class="card"><h3>Net fee revenue, cumulative</h3><div class="big" id="netBig"></div><div class="say" id="netSay"></div><div class="chart" id="net"></div><div class="src">PopDEX perps-metrics: fees minus maker, referral and builder rebates</div></div>
+  </div>
+
+  <h2>Against the field</h2><p class="sub" id="peerSub"></p>
+  <div class="card" style="padding:8px 8px 16px"><table id="peers"></table><div class="src" style="padding:0 16px">Volume: each exchange's own public API, rolling 24h. Open interest and fees: DefiLlama (fees = last full UTC day). Hyperliquid is core perps only.</div></div>
+
+  <h2>This week</h2><p class="sub">Last 7 complete days against the 7 before.</p>
+  <div class="wk" id="week"></div>
+</main>
+<footer class="wrap">Mockup A · data frozen 5 Dec 2026 · api.popdex.xyz, bridge contracts on Arbitrum and Morph L2, DefiLlama, Hyperliquid, Aster, Lighter, edgeX</footer>
+<script src="../assets/echarts.min.js"></script>
+<script type="module">
+import { load, fmt, pct, dlabel, volumeChart, netChart } from './p10.js';
+const S = await load();
+const t = { ink:'#14121f', muted:'#5d5a72', line:'#e2e0f0', grid:'#eeedf6', card:'#fff', pop:'#645aff', popSoft:'rgba(100,90,255,.10)', btc:'#f2a600', eth:'#645aff', sol:'#00b894', oth:'#c9c7d8', dot:'#b9b6cc' };
+const $ = id => document.getElementById(id);
+const time = new Date(S.asOf).toUTCString().slice(17, 22);
+$('upd').textContent = `Updated ${time} UTC`;
+$('head').innerHTML = `<em>${fmt(S.ms.volume_24h_usd)}</em> traded on PopDEX in the last 24 hours. ${S.ms.btc_volume_share_pct.toFixed(1)}% of it was BTC.`;
+$('headSub').textContent = `${S.ms.markets} markets live · open interest ${fmt(S.ms.oi_usd)} · funding ${S.ms.avg_funding_apr_pct.toFixed(1)}% APR, OI-weighted`;
+const ph = S.ph, cum = ph.at(-1).cumulative_volume;
+$('strip').innerHTML = [
+  [fmt(cum), 'all-time volume'], [fmt(S.ft.fees_alltime), 'fees paid, all time'], [fmt(S.ft.net_fee_revenue_alltime), 'net fee revenue, all time'],
+  [fmt(S.tvl), 'USDT in the bridges'], [S.accounts.toLocaleString('en-US'), 'depositor accounts'],
+].map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+const last = ph.at(-1);
+$('volBig').textContent = fmt(last.total_volume);
+$('volSay').textContent = `${dlabel(last.day)}. Peak day was ${dlabel(S.ev.peak.day)} at ${fmt(S.ev.peak.total_volume)}; 100 markets live since ${dlabel(S.ev.m100.day)}.`;
+const e = S.ev;
+$('netBig').textContent = fmt(S.flAll.at(-1).cumulative_net_fee_revenue);
+$('netSay').textContent = `Rebates outpaid fees until fee rates changed in the day from ${dlabel(e.sw.day)} 16:00 UTC (${e.swRate[0].toFixed(2)} to ${e.swRate[1].toFixed(2)} bps of volume, the full days either side). Low of ${fmt(e.low.cumulative_net_fee_revenue)}, positive since ${dlabel(e.pos.day)}.`;
+volumeChart($('vol'), S, t); netChart($('net'), S, t);
+
+const ex = [...S.ex].sort((a, b) => b.v - a.v);
+const me = S.ex[0];
+$('peerSub').textContent = `PopDEX against four perp DEXs on the same day. Volume / open interest: PopDEX ${me.turn.toFixed(1)}x, range ${Math.min(...S.ex.map(r => r.turn)).toFixed(1)}x to ${Math.max(...S.ex.map(r => r.turn)).toFixed(1)}x.`;
+const mx = k => Math.max(...S.ex.map(r => r[k] || 0));
+const bar = (v, k, f) => v == null ? '<span class="na">no data</span>' : `<span class="cell">${f(v)}<i style="width:${Math.max(3, v / mx(k) * 90)}px"></i></span>`;
+$('peers').innerHTML = `<tr><th>Exchange</th><th>24h volume</th><th>Open interest</th><th>Volume / OI</th><th>Fees, 24h</th><th>Fees / volume</th></tr>` +
+  ex.map(r => `<tr class="${r.n === 'PopDEX' ? 'me' : ''}"><td>${r.n}</td><td>${bar(r.v, 'v', fmt)}</td><td>${bar(r.oi, 'oi', fmt)}</td><td>${bar(r.turn, 'turn', v => v.toFixed(1) + 'x')}</td><td>${bar(r.fee, 'fee', fmt)}</td><td>${bar(r.bps, 'bps', v => v.toFixed(2) + ' bps')}</td></tr>`).join('');
+$('week').innerHTML = S.week.map(w => `<div class="card"><h3>${w.k}</h3><b>${w.k.startsWith('New') ? w.a.toLocaleString('en-US') : fmt(w.a)}</b><span class="ch ${w.k === 'Liquidated' ? '' : w.ch >= 0 ? 'up' : 'dn'}">${pct(w.ch)}</span> <span class="na">vs ${w.k.startsWith('New') ? w.b.toLocaleString('en-US') : fmt(w.b)}</span></div>`).join('');
+</script></body></html>

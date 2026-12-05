@@ -276,7 +276,7 @@ const headline = c => {
   return hvHtml(last[k], f, `${when}${ref == null ? '' : ` · ${chgOf(last[k], ref, f, c.diff)} ${bar ? `vs ${span === 864e5 ? '7-day' : '7-hour'} average` : 'in 30 days'}`}`);
 };
 
-$('tabs').insertAdjacentHTML('beforeend', [['overview', 'Overview'], ...S.map(s => [s.id, s.tab || s.h])].map(([id, l]) => `<a href="#${id}" data-id="${id}">${l}</a>`).join(''));
+$('tabs').insertAdjacentHTML('beforeend', [['overview', 'Overview'], ['peers', 'Peers'], ...S.map(s => [s.id, s.tab || s.h])].map(([id, l]) => `<a href="#${id}" data-id="${id}">${l}</a>`).join(''));
 $('sections').innerHTML = S.map(s => `<section class="view" id="v-${s.id}"><div class="head"><div><h1>${s.h}</h1><p class="lede">${s.lede}</p></div>${s.cards.some(c => c.range) ? rangeHtml : ''}</div>
   ${(s.bands || []).map(band).join('')}
   <div class="grid">${s.cards.map(c => {
@@ -460,7 +460,7 @@ all('[data-gf],[data-gt]').forEach(i => i.onchange = () => {
 
 // Draw a card only when its view is open and it comes near the screen.
 const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting && !drawn.has(e.target)) { drawn.add(e.target); e.target._c.draw(); } }), { rootMargin: '600px' });
-document.querySelectorAll('.card').forEach(c => io.observe(c));
+document.querySelectorAll('#sections .card').forEach(c => io.observe(c));   // board cards only; overview and Peers draw themselves
 
 // ---------- overview ----------
 const R = k => D[k].rows, one = k => D[k].rows[0];
@@ -470,38 +470,6 @@ const vs = (a, k, n) => { const cur = sum(a.slice(-n), k), prev = sum(a.slice(-2
 const ser = (rows, k, name, c = '--pop', x = 'day') => ({ name, c, data: rows.map(r => [Date.parse(r[x]), r[k]]) });
 const cum = k => { let s = 0; return hist.map(r => [Date.parse(r.day), s += r[k] || 0]); };
 const chgHtml = (v, unit = '%') => v == null ? '' : `<span class="chg ${v >= 0 ? 'up' : 'dn'}">${v >= 0 ? '+' : ''}${unit === '%' ? v.toFixed(1) + '%' : int(v)}</span> `;
-const METRICS = [
-  { l: 'All-time volume', v: hist.at(-1).cumulative_volume, f: usd, q: 'since 3 Jul, by asset', type: 'line', stack: 1,
-    series: [['btc', 'BTC', '--c2'], ['eth', 'ETH', '--c1'], ['sol', 'SOL', '--c3'], ['other', 'Other markets', '--other']].map(([k, n, c]) => ({ name: n, c, data: cum(k) })) },
-  { l: '30d volume', v: one('Protocol volume').volume_30d_usd, f: usd, q: chgHtml(vs(done, 'total_volume', 30)) + 'vs prior 30d', type: 'bar', series: [ser(done, 'total_volume', 'Daily volume')] },
-  { l: 'Fees paid', v: one('Fee totals').fees_alltime, f: usd, q: chgHtml(vs(fl, 'fees', 30)) + '30d vs prior 30d', type: 'line', series: [ser(fl, 'cumulative_fees', 'Fees, cumulative')] },
-  { l: 'Net fee revenue', v: one('Fee totals').net_fee_revenue_alltime, f: usd, q: 'fees minus rebates', type: 'line', series: [ser(fl, 'cumulative_net_fee_revenue', 'Net fee revenue, cumulative')] },
-  { l: 'Depositor accounts', v: acc.at(-1).accounts_total, f: int, q: chgHtml(acc.at(-1).accounts_total - acc.at(-31).accounts_total, '#') + 'in 30d', type: 'line', series: [ser(acc, 'accounts_total', 'Depositor accounts')] },
-  { l: 'Vault AUM', v: one('Liquidity vault').tvl_usd, f: usd, q: `NAV ${one('Liquidity vault').nav.toFixed(4)}`, type: 'line', scale: 1, series: [ser(R('Vault AUM'), 'vault_aum', 'Vault AUM')] },
-];
-let pickI = 0, heroDays = 0;
-$('pick').innerHTML = METRICS.map((m, i) => `<button data-i="${i}"><span class="l">${m.l}</span><span class="v">${numHtml(m.v, m.f)}</span><span class="q">${m.q}</span></button>`).join('');
-const heroOpt = m => {
-  const c = { y: m.series.map(s => [0, s.name]), fmt: m.f, kind: m.type };
-  const win = d => { if (!heroDays) return d; const end = m.series[0].data.at(-1)[0]; return d.filter(([t]) => t > end - heroDays * 864e5); };
-  return { animationDuration: 700, animationEasing: 'cubicOut', animationDurationUpdate: 300, useUTC: true, textStyle: { fontFamily: 'PopdexSans' }, legend: legend(c),
-    grid: { left: 8, right: 16, top: m.series.length > 1 ? 36 : 12, bottom: 4, containLabel: true }, tooltip: tip(c, p => dayF(p.value[0])),
-    xAxis: { type: 'time', minInterval: 864e5, ...axisStyle(), splitLine: { show: false } }, yAxis: yAxisFor(m.f, { scale: !!m.scale }),
-    series: m.series.map(s => ({ name: s.name, type: m.type, stack: m.stack ? 's' : undefined, data: win(s.data), showSymbol: false, barMaxWidth: 14,
-      itemStyle: { color: css(s.c), borderRadius: m.type === 'bar' ? [3, 3, 0, 0] : 0 }, lineStyle: { width: m.stack ? 0 : 2.5, color: css(s.c) },
-      areaStyle: m.type === 'line' ? { color: css(s.c), opacity: m.stack ? .92 : .1 } : undefined })) };
-};
-const big = echarts.init($('big'), null, { renderer: 'svg' });
-new ResizeObserver(() => big.resize()).observe($('big'));
-const drawHero = () => big.setOption(heroOpt(METRICS[pickI]), true);
-const pick = i => { pickI = i; $('pick').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.i === i)); drawHero(); };
-$('pick').onclick = e => { const b = e.target.closest('button'); if (b) pick(+b.dataset.i); };
-$('hrange').onclick = e => { const b = e.target.closest('button'); if (!b) return; heroDays = +b.dataset.d; $('hrange').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); drawHero(); };
-
-$('now').outerHTML = band([['24h volume', 'Market summary', 'volume_24h_usd', usd], ['Open interest', 'Market summary', 'oi_usd', usd, 'all markets'],
-  ['Exchange TVL', 'Bridge custody', 'tvl_usd', usd, 'USDT in the two bridges'], ['BTC share', 'Market summary', 'btc_volume_share_pct', pct(1), 'of 24h volume'],
-  ['Markets live', 'Market summary', 'markets', int], ['Funding (hourly)', 'Market summary', 'avg_funding_hourly_pct', pct(4), r => `OI-weighted, ${r.avg_funding_apr_pct.toFixed(1)}% APR`]]);
-
 // ---------- ratios right now ----------
 $('ratios').outerHTML = band([['24h volume / open interest', 'Ratios now', 'volume_to_oi', xr, 'how fast positions turn over'], ['Open interest / exchange TVL', 'Ratios now', 'oi_to_tvl', xr, 'leverage on deposited USDT'],
   ['Vault AUM / open interest', 'Ratios now', 'vault_to_oi', xr, 'vault capital per $ of OI'], ['Insurance / open interest', 'Ratios now', 'insurance_vs_oi_pct', pct(1), 'insurance fund cover']], 1);
@@ -562,11 +530,150 @@ const kmChg = (m, a, b) => {
 };
 const kmTrend = m => { const out = []; for (let i = 89; i >= 0; i--) out.push(m[3] === 'sum' ? kmCalc(m, 1, i) : kmCalc(m, 7, i)); return out; };
 let lastGroup = '';
-$('km').innerHTML = `<table><thead><tr><th>Metric</th><th class="n">Last 7d</th><th class="n">vs prior 7d</th><th class="n">Last 30d</th><th class="n">vs prior 30d</th><th class="n">90 days</th></tr></thead><tbody>${KM.map(m => {
-  const g = m[0] !== lastGroup ? `<tr class="grp"><td colspan="6">${(lastGroup = m[0])}</td></tr>` : '';
-  const a7 = kmCalc(m, 7), b7 = kmCalc(m, 7, 7), a30 = kmCalc(m, 30), b30 = kmCalc(m, 30, 30), fm = v => v == null ? 'n/a' : m[2](v);
-  return `${g}<tr><td>${m[1]}</td><td class="n b">${fm(a7)}</td>${kmChg(m, a7, b7)}<td class="n b">${fm(a30)}</td>${kmChg(m, a30, b30)}<td class="n spark">${svgLine(kmTrend(m), 120, 26)}</td></tr>`;
+// 7-day numbers live in "This week" above, so this table carries 30 days, since launch and the 90-day trend.
+const launchT = T(HIr[0]), kmEnd = m => m[8] ?? T(m[4].at(-1));
+const kmAll = m => !m[4].length || T(m[4][0]) > launchT + 2 * 864e5 ? null : kmCalc(m, Math.round((kmEnd(m) - T(m[4][0])) / 864e5) + 1);   // n/a when the source starts after launch
+$('km').innerHTML = `<table><thead><tr><th>Metric</th><th class="n">Last 30d</th><th class="n">vs prior 30d</th><th class="n">Since launch</th><th class="n">90 days</th></tr></thead><tbody>${KM.map(m => {
+  const g = m[0] !== lastGroup ? `<tr class="grp"><td colspan="5">${(lastGroup = m[0])}</td></tr>` : '';
+  const a30 = kmCalc(m, 30), b30 = kmCalc(m, 30, 30), all = kmAll(m), fm = v => v == null ? '<span class="mute">n/a</span>' : m[2](v);
+  return `${g}<tr><td>${m[1]}</td><td class="n b">${fm(a30)}</td>${kmChg(m, a30, b30)}<td class="n b">${fm(all)}</td><td class="n spark">${svgLine(kmTrend(m), 120, 26)}</td></tr>`;
 }).join('')}</tbody></table>`;
+
+// Headline, numbers strip, story charts, peers and this week. Every number and every pin is computed from data.json.
+const ms0 = one('Market summary'), dshort = t => dayF(t).replace(/ \d{4}$/, '');
+$('headline').innerHTML = `<em>${numHtml(ms0.volume_24h_usd, usd)}</em> traded on PopDEX in the last 24 hours. ${ms0.btc_volume_share_pct.toFixed(1)}% of it was BTC.`;
+$('headsub').textContent = `${ms0.markets} markets live · open interest ${usd(ms0.oi_usd)} · funding ${ms0.avg_funding_apr_pct.toFixed(1)}% APR, OI-weighted`;
+$('strip').innerHTML = band([['All-time volume', 'Protocol history', 'cumulative_volume', usd, 'since 3 Jul', -1], ['Fees paid', 'Fee totals', 'fees_alltime', usd, 'all time'],
+  ['Net fee revenue', 'Fee totals', 'net_fee_revenue_alltime', usd, 'fees minus rebates, all time'], ['Exchange TVL', 'Bridge custody', 'tvl_usd', usd, 'USDT in the two bridges'],
+  ['Depositor accounts', 'Bridge depositors', 'accounts_total', int, 'wallets that bridged USDT in', -1]]);
+
+// events found in the data
+const EV = (() => {
+  const m100 = hist.find(r => r.live_markets >= 100), peak = done.reduce((a, r) => r.total_volume > a.total_volume ? r : a, done[0]);
+  const all = R('Fees and liquidations'), low = all.reduce((a, r) => r.cumulative_net_fee_revenue < a.cumulative_net_fee_revenue ? r : a, all[0]);
+  const pos = all.find(r => T(r) > T(low) && r.cumulative_net_fee_revenue > 0);
+  const rate = r => r.fees / r.volume * 1e4, i = FEr.findIndex((r, k) => k > 0 && rate(r) > 1 && FEr.slice(0, k).every(p => rate(p) < 1));
+  return { m100, peak, low, pos, sw: FEr[i], swRate: i > 0 && FEr[i + 1] ? [rate(FEr[i - 1]), rate(FEr[i + 1])] : null };
+})();
+$('sv-v').innerHTML = numHtml(done.at(-1).total_volume, usd);
+$('sv-say').textContent = `Last full day, ${dshort(T(done.at(-1)))}. Peak day ${dshort(T(EV.peak))} at ${usd(EV.peak.total_volume)}.` + (EV.m100 ? ` 100 markets live since ${dshort(T(EV.m100))}.` : '');
+const netNow = R('Fees and liquidations').at(-1).cumulative_net_fee_revenue;
+$('sn-v').innerHTML = numHtml(netNow, usd);
+$('sn-say').textContent = (EV.sw && EV.swRate ? `Fees went from ${EV.swRate[0].toFixed(2)} to ${EV.swRate[1].toFixed(2)} bps of volume in the day from ${dshort(T(EV.sw))} 16:00 UTC. ` : '')
+  + `Low ${usd(EV.low.cumulative_net_fee_revenue)} on ${dshort(T(EV.low))}` + (EV.pos ? `, positive since ${dshort(T(EV.pos))}.` : '.');
+
+const pinLine = (t, text, end) => ({ xAxis: t, label: { formatter: text, align: end ? 'right' : 'center', offset: end ? [6, 0] : [0, 0] } });
+const storyBase = (c, f) => ({ animationDuration: 700, animationEasing: 'cubicOut', useUTC: true, textStyle: { fontFamily: 'PopdexSans' },
+  grid: { left: 8, right: 16, top: 30, bottom: 4, containLabel: true }, tooltip: tip(c, p => dayF(p.value[0])),
+  xAxis: { type: 'time', minInterval: 864e5, ...axisStyle(), splitLine: { show: false } }, yAxis: yAxisFor(f) });
+const markStyle = () => ({ symbol: 'none', silent: true, lineStyle: { color: css('--muted'), type: [4, 4], width: 1 },
+  label: { position: 'end', color: css('--ink'), fontFamily: 'PopdexSans', fontSize: 12, fontWeight: 500 } });
+const t1 = T(done.at(-1)), nearEnd = t => t > t1 - 25 * 864e5;
+const volOpt = () => {
+  const ser = [['btc', 'BTC', '--c2'], ['eth', 'ETH', '--c1'], ['sol', 'SOL', '--c3'], ['other', 'Other markets', '--other']].map(([k, n, c]) =>
+    ({ name: n, type: 'bar', stack: 'v', barMaxWidth: 10, data: done.map(r => [T(r), r[k]]), itemStyle: { color: css(c) } }));
+  if (EV.m100) ser[0].markLine = { ...markStyle(), data: [pinLine(T(EV.m100), '100 markets', nearEnd(T(EV.m100)))] };
+  const c = { y: ser.map(s => [0, s.name]), fmt: usd, kind: 'bar' };
+  return { ...storyBase(c, usd), legend: legend(c), series: ser };
+};
+const netOpt = () => {
+  const rows = R('Fees and liquidations'), c = { y: [[0, 'Net fee revenue, cumulative']], fmt: usd, kind: 'line' };
+  const pt = (r, text, pos) => ({ coord: [T(r), r.cumulative_net_fee_revenue], value: text, label: { position: pos } });
+  return { ...storyBase(c, usd), series: [{ name: 'Net fee revenue, cumulative', type: 'line', showSymbol: false, data: rows.map(r => [T(r), r.cumulative_net_fee_revenue]),
+    lineStyle: { width: 2.5, color: css('--pop') }, itemStyle: { color: css('--pop') }, areaStyle: { color: css('--pop'), opacity: .08 },
+    markLine: { ...markStyle(), data: [EV.sw && pinLine(T(EV.sw), 'Fee rates change'), { yAxis: 0, label: { show: false }, lineStyle: { type: 'solid', color: css('--line') } }].filter(Boolean) },
+    markPoint: { symbol: 'circle', symbolSize: 10, itemStyle: { color: css('--pop'), borderColor: css('--card'), borderWidth: 2 },
+      label: { formatter: p => p.value, color: css('--ink'), fontFamily: 'PopdexSans', fontSize: 12, fontWeight: 700, distance: 8 },
+      data: [pt(EV.low, `Low ${usd(EV.low.cumulative_net_fee_revenue)}`, 'right'), EV.pos && pt(EV.pos, `Positive ${dshort(T(EV.pos))}`, 'left')].filter(Boolean) } }] };
+};
+const story = [[$('sv-chart'), volOpt], [$('sn-chart'), netOpt]].map(([el, f]) => { const ch = echarts.init(el, null, { renderer: 'svg' }); new ResizeObserver(() => ch.resize()).observe(el); return [ch, f]; });
+const drawStory = () => story.forEach(([ch, f]) => ch.setOption(f(), true));
+
+// peers: one closed UTC day on every exchange (exact fees / volume), dot plots, and the last 30 UTC days
+const PD = (D['Peer daily']?.rows || []), PS = new Map((D['Peers']?.rows || []).map(r => [r.exchange, r]));
+const pdDays = [...new Set(PD.filter(r => r.exchange === 'PopDEX' && r.volume_usd && r.fees_usd).map(r => r.day))].sort();
+const pDay = pdDays.at(-1), fx = v => v.toFixed(1) + 'x', bp2 = v => v.toFixed(2) + ' bps';
+// Lighter publishes no UTC-day volume: its rolling 24h total at the first run of the next day stands in, marked "≈"
+const PR = pDay ? PD.filter(r => r.day === pDay).map(r => {
+  if (r.volume_usd || !PS.get(r.exchange)?.volume_24h_usd) return r;
+  const v = PS.get(r.exchange).volume_24h_usd;
+  return { ...r, volume_usd: v, volume_to_oi: r.oi_usd ? v / r.oi_usd : null, take_rate_bps: r.fees_usd ? r.fees_usd / v * 1e4 : null, approx: 1 };
+}) : [];
+const PCOL = [['volume_usd', 'Volume', usd], ['oi_usd', 'Open interest', usd], ['volume_to_oi', 'Volume / OI', fx], ['fees_usd', 'Fees', usd], ['take_rate_bps', 'Fees / volume', bp2]];
+const peerTable = rows => {
+  const mx = Object.fromEntries(PCOL.map(([k]) => [k, Math.max(...rows.map(r => r[k] || 0))]));
+  const cell = (r, [k, , f]) => r[k] == null ? '<td><div class="m"><span class="na">no data</span><i></i></div></td>'
+    : `<td><div class="m"><span${r.approx && k !== 'oi_usd' && k !== 'fees_usd' ? ' class="ax" title="Lighter publishes only a rolling 24h volume"' : ''}>${f(r[k])}</span><i><b style="width:${Math.max(3, r[k] / mx[k] * 100).toFixed(1)}%"></b></i></div></td>`;
+  return `<table><thead><tr><th>Exchange</th>${PCOL.map(([, l]) => `<th><div class="m"><span>${l}</span><i></i></div></th>`).join('')}</tr></thead><tbody>${
+    [...rows].sort((a, b) => (b.volume_usd || 0) - (a.volume_usd || 0)).map(r => `<tr${r.exchange === 'PopDEX' ? ' class="me"' : ''}><td>${esc(r.exchange)}</td>${PCOL.map(c => cell(r, c)).join('')}</tr>`).join('')}</tbody></table>`;
+};
+const N = D['Peer daily']?.notes || {};
+const peerMethod = `Every number is for one UTC day, ${pDay ? dayF(Date.parse(pDay)) : ''}, so fees / volume compares the same 24 hours.
+  <span>Volume: PopDEX hourly candles; Aster 1d klines (quote volume); edgeX DAY_1 klines; Hyperliquid ${esc(N.Hyperliquid || 'hourly candles')}; checked on 5 Dec 2026 against its exact rolling 24h total: within 0.4% on each of its 6 largest coins, 0.02% on BTC. Lighter ${esc(N.Lighter || '')}: its rolling 24h total at the start of the next UTC day is used, marked ≈.
+  Open interest and fees: DefiLlama's daily series. A DefiLlama zero is a gap and shows as no data. Hyperliquid is core perps only.</span>`;
+const peerFt = (open) => `<span>Volume from each exchange's API · open interest and fees from DefiLlama · ${pDay ? dayF(Date.parse(pDay)) + ', UTC day' : ''}</span><span class="sp"></span><a data-pm>Method</a><a data-peer-csv>CSV</a>${open ? '<a href="#peers">Open Peers</a>' : ''}`;
+const me = PR.find(r => r.exchange === 'PopDEX');
+let drawDots, drawPeerCharts = () => {};
+if (PR.filter(r => r.volume_usd && r.oi_usd).length >= 3 && me) {
+  const turns = PR.filter(r => r.volume_to_oi).map(r => r.volume_to_oi), dl = dayF(Date.parse(pDay)).replace(/ \d{4}$/, '');
+  $('peer-sub').textContent = `PopDEX against four perp DEXs on ${dl}, one UTC day. Volume / open interest: PopDEX ${fx(me.volume_to_oi)}, range ${fx(Math.min(...turns))} to ${fx(Math.max(...turns))}.`;
+  $('peer-table').innerHTML = $('peer-table2').innerHTML = peerTable(PR);
+  $('peer-ft').innerHTML = peerFt(1); $('peer-ft2').innerHTML = peerFt(0);
+  document.querySelectorAll('.pt .method').forEach(m => m.innerHTML = peerMethod);
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-peer-csv]')) download('popdex-peers-daily.csv', toCsv(PD), 'text/csv');
+    const m = e.target.closest('[data-pm]'); if (m) { const box = m.closest('.card').querySelector('.method'); box.hidden = !box.hidden; }
+  });
+  // dot plots, drawn at the real pixel width so labels stay 12.5 px on a phone
+  const rank = k => { const s = PR.filter(r => r[k] != null).sort((a, b) => b[k] - a[k]); return `#${s.indexOf(me) + 1} of ${s.length}`; };
+  const dotSvg = (k, f, log, W) => {
+    const rs = PR.filter(r => r[k] != null).sort((a, b) => a[k] - b[k]), v = rs.map(r => r[k]), lo = Math.min(...v), hi = Math.max(...v);
+    const sc = x => log ? (Math.log(x) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1) : (x - lo) / (hi - lo || 1);
+    const last = { 30: -1e9, 82: -1e9, 12: -1e9, 100: -1e9 }, tw = s => s.length * 6.9, pad = 12;   // tw: label width at 12.5 px
+    const g = rs.map(r => { const x = pad + sc(r[k]) * (W - 2 * pad), mine = r === me, txt = `${r.exchange} ${r.approx && k !== 'oi_usd' && k !== 'fees_usd' ? '≈' : ''}${f(r[k])}`, w = tw(txt);
+      const lx = Math.min(Math.max(x, w / 2), W - w / 2), y = [30, 82, 12, 100].find(y => lx - w / 2 > last[y] + 10) ?? 100; last[y] = lx + w / 2;
+      return `<circle cx="${x}" cy="56" r="${mine ? 8 : 6}" fill="${css(mine ? '--pop' : '--other')}"/><text x="${lx}" y="${y}" text-anchor="middle" font-size="12.5" font-family="PopdexSans" fill="${css(mine ? '--ink' : '--muted')}" font-weight="${mine ? 700 : 500}">${esc(txt)}</text>`; }).join('');
+    const miss = PR.filter(r => r[k] == null).map(r => r.exchange);
+    return `<svg width="${W}" height="108" viewBox="0 0 ${W} 108"><line x1="${pad}" x2="${W - pad}" y1="56" y2="56" stroke="${css('--line')}" stroke-width="2"/>${g}</svg>${miss.length ? `<div class="miss">${miss.join(', ')}: no data</div>` : ''}`;
+  };
+  const DOTS = [['Volume', 'traded in the UTC day', 'volume_usd', usd, 1], ['Open interest', 'DefiLlama daily value', 'oi_usd', usd, 1],
+    ['Volume / open interest', 'times open interest turned over', 'volume_to_oi', fx, 1], ['Fees', 'paid by traders in the UTC day', 'fees_usd', usd, 1], ['Fees / volume', 'take rate, same UTC day', 'take_rate_bps', bp2, 0]];
+  drawDots = () => { $('dots').innerHTML = DOTS.map(([l, q, k, f]) => `<div class="dr"><div><div class="l">${l}</div><div class="q">${q}</div></div>
+    <div><div class="v">${me[k] == null ? 'no data' : f(me[k])}</div><div class="rk">${me[k] == null ? '' : rank(k)}</div></div><div class="plot"></div></div>`).join('');
+    $('dots').querySelectorAll('.plot').forEach((el, i) => { const [, , k, f, log] = DOTS[i]; el.innerHTML = dotSvg(k, f, log, el.clientWidth); }); };
+  let dotsW = 0; new ResizeObserver(() => { const w = $('dots').clientWidth; if (w && w !== dotsW) { dotsW = w; drawDots(); } }).observe($('dots'));
+  // last 30 UTC days: PopDEX in purple, the field in grey, each line named at its end
+  const ex = ['PopDEX', 'Hyperliquid', 'Aster', 'edgeX', 'Lighter'];
+  const PC = [['pc-turn', 'volume_to_oi', fx, 1], ['pc-take', 'take_rate_bps', bp2, 0], ['pc-vol', 'volume_usd', usd, 1], ['pc-oi', 'oi_usd', usd, 1]];
+  const charts = [];   // created on first open of the Peers tab: a hidden container has no size
+  drawPeerCharts = () => { if (!$('v-peers').classList.contains('on')) return; PC.forEach(([id, k, f, log], i) => {
+    if (!charts[i]) { const el = $(id); charts[i] = echarts.init(el, null, { renderer: 'svg' }); new ResizeObserver(() => charts[i].resize()).observe(el); }
+    const series = ex.map(n => ({ name: n, type: 'line', showSymbol: false, data: PD.filter(r => r.exchange === n && r[k] != null).map(r => [Date.parse(r.day), r[k]]),
+      lineStyle: { width: n === 'PopDEX' ? 3 : 1.5, color: css(n === 'PopDEX' ? '--pop' : '--other') }, itemStyle: { color: css(n === 'PopDEX' ? '--pop' : '--other') }, z: n === 'PopDEX' ? 3 : 2,
+      endLabel: { show: true, formatter: n, color: css(n === 'PopDEX' ? '--ink' : '--muted'), fontFamily: 'PopdexSans', fontSize: 12, fontWeight: n === 'PopDEX' ? 700 : 500 },
+      labelLayout: { moveOverlap: 'shiftY' } })).filter(s => s.data.length);
+    charts[i].setOption({ animationDuration: 600, useUTC: true, textStyle: { fontFamily: 'PopdexSans' }, grid: { left: 8, right: 92, top: 16, bottom: 4, containLabel: true },
+      tooltip: { trigger: 'axis', valueFormatter: f, backgroundColor: css('--card'), borderColor: css('--line'), textStyle: { color: css('--ink'), fontFamily: 'PopdexSans' } },
+      xAxis: { type: 'time', minInterval: 864e5, ...axisStyle(), splitLine: { show: false } },
+      yAxis: { type: log ? 'log' : 'value', ...axisStyle(), axisLabel: { ...axisStyle().axisLabel, formatter: f === usd ? usdAxis : f } }, series }, true);
+  }); };
+  const noVol = ex.filter(n => !PD.some(r => r.exchange === n && r.volume_usd)).join(', ');
+  $('pc-note').textContent = `${pdDays.length} UTC days, ${dayF(Date.parse(PD[0].day)).replace(/ \d{4}$/, '')} to ${dayF(Date.parse(PD.at(-1).day))}. Log scale on volume, open interest and turnover.` + (noVol ? ` ${noVol}: no UTC-day volume, so no volume line.` : '');
+  drawDots();
+} else {
+  const why = `Peer data did not load on the last run${D['Peer daily']?.error ? ` (${esc(D['Peer daily'].error)})` : ''}. Nothing is shown rather than a partial comparison.`;
+  $('peer-sub').textContent = why; $('peer-card').hidden = $('peer-card2').hidden = $('peer-more').hidden = true;
+  $('v-peers').querySelector('.lede').textContent = why;
+}
+
+// this week: the same windows as Key metrics below
+const WK = [['Volume', usd, HIr, r => r.total_volume], ['Fees', usd, FEr, r => r.fees], ['Net fee revenue', usd, FEr, r => r.net_fee_revenue],
+  ['Liquidated', usd, FEr, r => r.liquidation_volume, 1], ['New depositor accounts', int, BDr, r => r.new_accounts]];
+$('week').innerHTML = WK.map(([l, f, rows, fn, neutral]) => {
+  const m = ['', l, f, 'sum', rows, fn], a = kmCalc(m, 7), b = kmCalc(m, 7, 7), p = a != null && b > 0 ? (a / b - 1) * 100 : null;
+  return `<div class="sig"><div class="l">${l}</div><div class="v">${a == null ? 'n/a' : numHtml(a, f)}</div>
+    <div class="q">${p == null ? '' : `<span class="chg ${neutral ? 'flat' : p >= 0 ? 'up' : 'dn'}">${spct(1)(p)}</span> `}vs ${b == null ? 'n/a' : f(b)}</div></div>`;
+}).join('');
 
 const specs = new Map(R('Market specs').map(r => [r.market, r]));
 const TILES = [
@@ -587,7 +694,7 @@ const drawSparks = () => sparks.forEach(([ch, s, kind]) => ch.setOption({ animat
   series: [{ type: kind, data: s, showSymbol: false, barCategoryGap: '30%', itemStyle: { color: css('--pop'), opacity: .8, borderRadius: [2, 2, 0, 0] }, lineStyle: { width: 2, color: css('--pop') } }] }, true));
 addEventListener('resize', () => sparks.forEach(([ch]) => ch.resize()));
 let overviewDrawn = false;
-const drawOverview = () => { overviewDrawn = true; pick(pickI); drawSparks(); };
+const drawOverview = () => { overviewDrawn = true; drawStory(); drawSparks(); };
 
 // ---------- tabs ----------
 // View ids are v-<tab>, so the browser never jumps to them on its own.
@@ -601,6 +708,7 @@ function route() {
     current?.classList.remove('on'); view.classList.add('on'); current = view; scrollTo(0, 0);
     const a = tabLinks.find(x => x.dataset.id === view.id.slice(2)); tabLinks.forEach(x => x.classList.toggle('on', x === a)); movePill(a); a.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     if (view.id === 'v-overview') drawOverview();
+    if (view.id === 'v-peers') drawPeerCharts();
     countUp(view);
   }
   if (el?.classList.contains('card')) requestAnimationFrame(() => { el.scrollIntoView({ block: 'start' }); el.classList.remove('hit'); void el.offsetWidth; el.classList.add('hit'); });
@@ -615,7 +723,7 @@ const ICON = { moon: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none
 const setThemeIcon = () => { const dark = document.documentElement.dataset.theme === 'dark'; $('theme').innerHTML = dark ? ICON.sun : ICON.moon; $('theme').title = dark ? 'Light theme' : 'Dark theme'; };
 setThemeIcon();
 $('theme').onclick = () => { const r = document.documentElement; r.dataset.theme = localStorage.theme = r.dataset.theme === 'dark' ? 'light' : 'dark'; setThemeIcon();
-  drawn.forEach(c => c._c.draw()); if (overviewDrawn) { drawHero(); drawSparks(); } };
+  drawn.forEach(c => c._c.draw()); if (overviewDrawn) { drawStory(); drawSparks(); } if (drawDots) drawDots(); drawPeerCharts(); };
 
 // ---------- refresh ----------
 // Asks the site's /api/refresh to start the data run (shared 10-minute cooldown), then waits for new data.

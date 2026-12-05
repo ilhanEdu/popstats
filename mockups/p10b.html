@@ -1,0 +1,65 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PopDEX Analytics · mockup B Scoreboard</title><link rel="stylesheet" href="../assets/fonts.css">
+<style>
+:root{--bg:#0e0d15;--card:#16141f;--card2:#1d1b29;--ink:#f2f1fa;--muted:#9a97ad;--line:#2a2838;--pop:#8b84ff;--up:#2fc282;--dn:#f0694f}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 PopdexSans,sans-serif;font-variant-numeric:tabular-nums}
+.wrap{padding:0 clamp(20px,4vw,64px)}
+.bar{border-bottom:1px solid var(--line)}.bar .wrap{display:flex;align-items:center;gap:28px;height:64px}
+.bar img{height:22px;filter:invert(1) hue-rotate(180deg)}.bar nav{display:flex;gap:4px;font-weight:500;color:var(--muted)}.bar nav span{padding:6px 12px;border-radius:10px}.bar nav .on{background:var(--card2);color:var(--ink);border:1px solid var(--line)}
+.bar .sp{flex:1}.bar .upd{font-size:14px;color:var(--muted)}
+.top{display:grid;grid-template-columns:1.1fr 1fr;gap:20px;padding:40px 0 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}
+.hero .k{color:var(--muted);font-size:15px}.hero .v{font-size:clamp(48px,6vw,88px);font-weight:800;letter-spacing:-.04em;line-height:1}
+.hero .row{display:grid;grid-template-columns:repeat(3,1fr);margin-top:28px;border-top:1px solid var(--line)}
+.hero .row div{padding:16px 0 0}.hero .row b{display:block;font-size:26px;font-weight:800}.hero .row span{font-size:14px;color:var(--muted)}
+h2{font-size:28px;letter-spacing:-.02em;margin:56px 0 4px;font-weight:800}.sub{color:var(--muted);margin:0 0 18px}
+.score{padding:0}
+.m{display:grid;grid-template-columns:260px 160px 1fr;align-items:center;gap:24px;padding:18px 24px;border-top:1px solid var(--line)}
+.m:first-child{border-top:0}.m .name{font-size:17px;font-weight:700}.m .what{font-size:13px;color:var(--muted)}
+.m .me{font-size:30px;font-weight:800;letter-spacing:-.02em}.m .rk{font-size:13px;color:var(--pop);font-weight:700}
+.miss{font-size:12px;color:var(--muted);text-align:right}
+.chart{height:280px;margin-top:10px}.say{font-size:15px;color:var(--muted);margin-top:4px}
+.src{font-size:13px;color:var(--muted);margin-top:10px}
+footer{color:var(--muted);font-size:14px;padding:56px 0 48px}
+</style></head><body>
+<header class="bar"><div class="wrap"><img src="../assets/logo.svg" alt="PopDEX"><nav><span class="on">Overview</span><span>Peers</span><span>Growth</span><span>Markets</span><span>Quality</span><span>Fees</span><span>Vault</span><span>BTC</span></nav><span class="sp"></span><span class="upd" id="upd"></span></div></header>
+<main class="wrap">
+  <div class="top">
+    <div class="card hero"><div class="k">Traded in the last 24 hours</div><div class="v" id="v24"></div><div class="row" id="hrow"></div></div>
+    <div class="card"><div class="k" style="color:var(--muted)">Net fee revenue, cumulative</div><div style="font-size:34px;font-weight:800" id="netBig"></div><div class="say" id="netSay"></div><div class="chart" id="net"></div></div>
+  </div>
+
+  <h2>Where PopDEX stands</h2><p class="sub">Five perp DEXs, same day. Each dot is one exchange; PopDEX in purple. Log scale where sizes differ 100x.</p>
+  <div class="card score" id="score"></div>
+  <div class="src">Volume: each exchange's own public API, rolling 24h. Open interest and fees: DefiLlama (fees = last full UTC day). Hyperliquid is core perps only.</div>
+
+  <h2>Since launch</h2><p class="sub">Daily volume by asset. Pins found in the data.</p>
+  <div class="card"><div class="chart" id="vol" style="height:320px"></div><div class="src">PopDEX daily candles, all markets, 16:00 to 16:00 UTC</div></div>
+</main>
+<footer class="wrap">Mockup B · data frozen 5 Dec 2026 · api.popdex.xyz, bridge contracts on Arbitrum and Morph L2, DefiLlama, Hyperliquid, Aster, Lighter, edgeX</footer>
+<script src="../assets/echarts.min.js"></script>
+<script type="module">
+import { load, fmt, dlabel, volumeChart, netChart, dots, rank } from './p10.js';
+const S = await load();
+const t = { ink:'#f2f1fa', muted:'#9a97ad', line:'#2a2838', grid:'#211f2d', card:'#16141f', pop:'#8b84ff', popSoft:'rgba(139,132,255,.14)', btc:'#d28e05', eth:'#8b84ff', sol:'#00a888', oth:'#4a475c', dot:'#5c5970' };
+const $ = id => document.getElementById(id);
+$('upd').textContent = `Updated ${new Date(S.asOf).toUTCString().slice(17, 22)} UTC`;
+$('v24').textContent = fmt(S.ms.volume_24h_usd);
+$('hrow').innerHTML = [[S.ms.btc_volume_share_pct.toFixed(1) + '%', 'BTC share'], [fmt(S.ms.oi_usd), 'open interest'], [fmt(S.tvl), 'USDT in the bridges']]
+  .map(([b, s]) => `<div><b>${b}</b><span>${s}</span></div>`).join('');
+const e = S.ev;
+$('netBig').textContent = fmt(S.flAll.at(-1).cumulative_net_fee_revenue);
+$('netSay').textContent = `Low ${fmt(e.low.cumulative_net_fee_revenue)} on ${dlabel(e.low.day)}, positive since ${dlabel(e.pos.day)}.`;
+netChart($('net'), S, t);
+const me = S.ex[0];
+const rows = [
+  ['24h volume', 'traded, rolling 24h', 'v', fmt, true, true],
+  ['Open interest', 'positions open now', 'oi', v => fmt(v, 1), true, true],
+  ['Volume / open interest', 'how many times OI turns over a day', 'turn', v => v.toFixed(1) + 'x', true, true],
+  ['Fees, 24h', 'paid by traders, last UTC day', 'fee', fmt, true, true],
+  ['Fees / volume', 'take rate', 'bps', v => v.toFixed(2) + ' bps', false, true],
+];
+$('score').innerHTML = rows.map(([n, w, k, f, log]) => `<div class="m"><div><div class="name">${n}</div><div class="what">${w}</div></div>
+  <div><div class="me">${f(me[k])}</div><div class="rk">${rank(S.ex, k)}</div></div><div>${dots(S.ex, k, f, t, log)}</div></div>`).join('');
+volumeChart($('vol'), S, t);
+</script></body></html>

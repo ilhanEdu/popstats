@@ -461,7 +461,104 @@ async function main() {
     put('Bridge depositors', [...byDay.entries()].sort().map(([day, n]) => ({ day, new_accounts: n, accounts_total: (tot += n) })), ['Deposit events of the Arbitrum and Morph L2 bridge contracts']);
   });
 
-  // 7. Recorded history (starts on the first run; PopDEX publishes no history of OI per market).
+  // 7. Peers: four other perp DEXs at the same moment. Their own APIs and DefiLlama, never PopDEX's budget.
+  // DefiLlama's perps volume API is paid (402), so volume comes from each exchange; OI and fees from DefiLlama.
+  // One exchange failing leaves its cells null ("no data"), never 0. A DefiLlama 0 is a gap, also null.
+  const PEERS = [['PopDEX', 'popdex'], ['Hyperliquid', 'hyperliquid'], ['Aster', 'aster'], ['Lighter', 'lighter'], ['edgeX', 'edgex']];
+  await step(['Peers', 'Peer history', 'Peer daily'], ['Hyperliquid info metaAndAssetCtxs', 'Aster fapi ticker/24hr', 'Lighter exchangeStats', 'edgeX v2 getTicker', 'DefiLlama summary/fees + open-interest'], async () => {
+    const j = async (u, body) => {
+      const r = await fetch(u, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error(`${new URL(u).host} ${r.status}`);
+      return r.json();
+    };
+    const tryN = async f => { try { return await f(); } catch (e) { console.error('peer', e.message); return null; } };
+    const edgeBase = 'https://edgex-prod-v2.edgex.exchange/api/v2/public';
+    const vol = {
+      PopDEX: D['Market summary']?.stale ? null : D['Market summary'].rows[0].volume_24h_usd,
+      Hyperliquid: await tryN(async () => (await j('https://api.hyperliquid.xyz/info', { type: 'metaAndAssetCtxs' }))[1].reduce((s, c) => s + Number(c.dayNtlVlm), 0)),
+      Aster: await tryN(async () => (await j('https://fapi.asterdex.com/fapi/v1/ticker/24hr')).reduce((s, x) => s + Number(x.quoteVolume), 0)),
+      Lighter: await tryN(async () => Number((await j('https://mainnet.zklighter.elliot.ai/api/v1/exchangeStats')).daily_usd_volume)),
+      edgeX: await tryN(async () => {
+        const meta = (await j(`${edgeBase}/meta/getMetaData`)).data.contractList;
+        const v = await pool(meta, 6, async c => Number(((await j(`${edgeBase}/quote/getTicker?contractId=${c.contractId}`)).data || [])[0]?.value ?? NaN));
+        if (v.some(Number.isNaN)) throw new Error('edgeX: a ticker failed');   // a partial sum would understate volume
+        return v.reduce((s, x) => s + x, 0);
+      }),
+    };
+    const q = 'excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true';
+    const rows = await pool(PEERS, 2, async ([n, slug]) => {
+      const f = await tryN(() => j(`https://api.llama.fi/summary/fees/${slug}?${q}`)), o = await tryN(() => j(`https://api.llama.fi/summary/open-interest/${slug}?${q}`));
+      const v = vol[n] || null, oi = o?.total24h || null, fee = f?.total24h || null;
+      return { exchange: n, volume_24h_usd: v, oi_usd: oi, volume_to_oi: v && oi ? v / oi : null, fees_24h_usd: fee, fees_30d_usd: f?.total30d || null,
+        take_rate_bps: v && fee ? fee / v * 1e4 : null };
+    });
+    if (rows.filter(r => r.volume_24h_usd && r.oi_usd).length < 3) throw new Error('fewer than 3 exchanges answered');
+    const today = iso(Math.floor(t0 / DAY) * DAY);
+    state.peers ||= {};
+    if (!state.peers[today]) state.peers[today] = { at: iso(t0), rows };
+
+    // Daily, last 30 closed UTC days: each exchange's volume for the same UTC day DefiLlama reports fees and OI for,
+    // so fees / volume is exact. Fetched on the first run of each UTC day only (~900 calls to the exchanges, ~4 min).
+    // ponytail: refetches all 30 days once a day; cache closed days per exchange if run time ever matters.
+    if (state.peerDaily?.fetchedFor !== today) {
+      const d1 = Math.floor(t0 / DAY) * DAY, d0 = d1 - 30 * DAY, key = ms => iso(Math.floor(ms / DAY) * DAY);
+      const add = (m, ms, v) => { if (ms >= d0 && ms < d1) m[key(ms)] = (m[key(ms)] || 0) + v; };
+      const vol = {}, notes = {};
+      const sweep = async (name, items, n, gapMs, fn) => {   // all or nothing: a partial sum would understate volume
+        const m = {}; let bad = 0;
+        await pool(items, n, async it => { try { await fn(it, m); } catch (e) { bad++; console.error('peer daily', name, e.message); } if (gapMs) await sleep(gapMs); });
+        if (bad) { notes[name] = `${bad} of ${items.length} markets failed`; return; }
+        vol[name] = m;
+      };
+      // PopDEX: our own hourly candles (already cached), summed per UTC day.
+      vol.PopDEX = {}; for (const hs of Object.values(state.candlesH)) for (const [ts, , v] of hs) add(vol.PopDEX, ts, v || 0);
+      await Promise.all([
+        tryN(async () => {   // Hyperliquid candles carry base volume only: notional = hourly volume x hourly (open + close) / 2
+          const [meta, ctx] = await j('https://api.hyperliquid.xyz/info', { type: 'metaAndAssetCtxs' });
+          const coins = meta.universe.map((u, i) => [u.name, Number(ctx[i].dayNtlVlm)]).sort((a, b) => b[1] - a[1]);
+          const all = coins.reduce((x, c) => x + c[1], 0); let acc = 0;
+          const top = coins.filter(c => (acc += c[1]) - c[1] < all * .999).map(c => c[0]);   // coins covering 99.9% of 24h volume
+          notes.Hyperliquid = `${top.length} of ${coins.length} coins (99.9% of 24h volume); notional = hourly volume x average of open and close`;
+          await sweep('Hyperliquid', top, 1, 1800, async (coin, m) => {   // ~32 weight a call; the info API allows 1,200 a minute
+            const c = await j('https://api.hyperliquid.xyz/info', { type: 'candleSnapshot', req: { coin, interval: '1h', startTime: d0, endTime: d1 - 1 } });
+            for (const x of c) add(m, x.t, Number(x.v) * (Number(x.o) + Number(x.c)) / 2);
+          });
+        }),
+        tryN(async () => {
+          const syms = (await j('https://fapi.asterdex.com/fapi/v1/exchangeInfo')).symbols.filter(x => x.status === 'TRADING').map(x => x.symbol);
+          await sweep('Aster', syms, 2, 250, async (sym, m) => {
+            for (const k of await j(`https://fapi.asterdex.com/fapi/v1/klines?symbol=${sym}&interval=1d&limit=32`)) add(m, k[0], Number(k[7]));   // k[7] = quote volume
+          });
+        }),
+        tryN(async () => {
+          const meta = (await j(`${edgeBase}/meta/getMetaData`)).data.contractList;
+          await sweep('edgeX', meta, 4, 0, async (c, m) => {
+            const r = await j(`${edgeBase}/quote/getKline?contractId=${c.contractId}&klineType=DAY_1&size=32&priceType=LAST_PRICE`);
+            for (const k of r.data.dataList) add(m, Number(k.klineTime), Number(k.value));
+          });
+        }),
+      ]);
+      notes.Lighter = 'publishes only a rolling 24h total, so it has no UTC-day volume';
+      const chart = async (kind, slug) => Object.fromEntries(((await tryN(() => j(`https://api.llama.fi/summary/${kind}/${slug}?excludeTotalDataChartBreakdown=true`)))?.totalDataChart || [])
+        .map(([t, v]) => [iso(t * 1000), v || null]));   // a DefiLlama 0 is a gap, not zero
+      const out = [];
+      for (const [n, slug] of PEERS) {
+        const fees = await chart('fees', slug), oi = await chart('open-interest', slug);
+        for (let t = d0; t < d1; t += DAY) {
+          const day = iso(t), v = vol[n]?.[day] || null, o = oi[day] ?? null, f = fees[day] ?? null;
+          out.push({ day, exchange: n, volume_usd: v, oi_usd: o, fees_usd: f, volume_to_oi: v && o ? v / o : null, take_rate_bps: v && f ? f / v * 1e4 : null });
+        }
+      }
+      // fetchedFor stays unset if an exchange failed, so the next run tries again
+      state.peerDaily = { fetchedFor: ['Hyperliquid', 'Aster', 'edgeX'].every(n => vol[n]) ? today : null, at: iso(t0), notes, rows: out };
+    }
+    put('Peers', rows, ['Hyperliquid, Aster, Lighter, edgeX public APIs', 'DefiLlama']);
+    put('Peer history', Object.entries(state.peers).sort().flatMap(([day, r]) => r.rows.map(x => ({ day, at: r.at, ...x }))), ['Peers dataset, first run of each UTC day']);
+    D['Peer daily'] = { asOf: state.peerDaily.at, source: ['Hyperliquid candleSnapshot 1h', 'Aster klines 1d', 'edgeX getKline DAY_1', 'PopDEX candles 1H', 'DefiLlama fees + open-interest daily'],
+      notes: state.peerDaily.notes, rows: state.peerDaily.rows };
+  });
+
+  // 8. Recorded history (starts on the first run; PopDEX publishes no history of OI per market).
   const rec = Object.entries(state.recorded).sort();
   D['Recorded OI'] = { asOf: iso(t0), source: ['/public/market/tickers (snapshot, first run of each UTC day)'], recordedSince: rec[0]?.[0],
     rows: rec.flatMap(([day, r]) => Object.entries(r.markets).map(([symbol, m]) => ({ day, at: r.at, symbol, ...m }))) };
