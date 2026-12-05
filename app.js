@@ -490,10 +490,17 @@ const SIG = [
 const pctile = (h, v) => Math.round(h.filter(x => x < v).length / h.length * 100);
 const svgLine = (vals, w = 240, h = 44) => { const v = vals.filter(x => x != null); if (v.length < 2) return ''; const lo = Math.min(...v), hi = Math.max(...v), s = hi - lo || 1;
   return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${v.map((x, i) => `${(i / (v.length - 1) * w).toFixed(1)},${(h - 3 - (x - lo) / s * (h - 6)).toFixed(1)}`).join(' ')}"/></svg>`; };
+const svgBars = (vals, w = 600, h = 30) => { const v = vals.map(x => x ?? 0); if (v.length < 2) return ''; const lo = Math.min(0, ...v), hi = Math.max(0, ...v), s = hi - lo || 1, bw = w / v.length, y0 = h - (0 - lo) / s * h;
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${v.map((x, i) => { const y = h - (x - lo) / s * h; return `<rect class="${x < 0 ? 'neg' : ''}" x="${(i * bw + bw * .15).toFixed(1)}" width="${(bw * .7).toFixed(1)}" y="${Math.min(y, y0).toFixed(1)}" height="${Math.max(.5, Math.abs(y0 - y)).toFixed(1)}"/>`; }).join('')}</svg>`; };
+// One row per signal: every day of its history is a faint tick placed by value, today is the purple bar. Log scale for ratios when all values are positive.
 $('signals').innerHTML = SIG.map(s => { const p = s.h.length > 9 && s.v != null ? pctile(s.h, s.v) : null;
-  return `<div class="sig"><div class="l">${s.l}</div><div class="v">${s.v == null ? 'n/a' : numHtml(s.v, s.f)}</div><div class="q">${s.what}</div>
-    ${p == null ? `<div class="none">${s.none || 'Not enough history yet.'}</div>` : `<div class="meter" title="${p}th percentile"><i style="left:${p}%"></i></div>
-    <div class="q">Higher than <b>${p}%</b> of the last ${s.h.length} ${s.unit || 'days'}</div>${svgLine(s.h)}`}</div>`; }).join('');
+  const head = `<div class="sg-n"><b>${s.l}</b><span>${s.what}</span></div><div class="sg-v">${s.v == null ? 'n/a' : numHtml(s.v, s.f)}</div>`;
+  if (p == null) return `<div class="sg">${head}<div class="none">${s.none || 'Not enough history yet.'}</div></div>`;
+  const all = [...s.h, s.v], lo = Math.min(...all), hi = Math.max(...all), lg = s.f === xr && lo > 0;
+  const x = v => ((lg ? Math.log(v / lo) / Math.log(hi / lo || 2) : (v - lo) / (hi - lo || 1)) * 100).toFixed(2);
+  return `<div class="sg">${head}<div class="sg-s"><div class="dist">${s.h.map(v => `<i style="left:${x(v)}%"></i>`).join('')}<b style="left:${x(s.v)}%" title="Now: ${s.f(s.v)}"></b></div>
+    <div class="ends"><span>${s.f(lo)}</span><span>${lg ? 'log scale' : ''}</span><span>${s.f(hi)}</span></div></div>
+    <div class="sg-p">Higher than <b>${p}%</b> of the last ${s.h.length} ${s.unit || 'days'}</div></div>`; }).join('');
 
 // ---------- key metrics: last 7 and 30 complete days against the period before (Token Terminal style) ----------
 const HIr = doneRows('Protocol history'), BDr = doneRows('Bridge depositors');
@@ -522,21 +529,24 @@ const kmCalc = ([, , , kind, rows, num, den, k = 1, anchor], n, off = 0) => {
   const w = rows.filter(r => T(r) <= end && T(r) > start), s = sumBy(w, num);
   return kind === 'sum' ? s : (sumBy(w, den) ? s / sumBy(w, den) * k : null);
 };
+// Green/red only where up is plainly good for the exchange. Shares, rebates and liquidations are shown in plain ink.
+const KM_NEUTRAL = new Set(['BTC share of volume', 'Top 5 markets, share of volume', 'Rebates paid', 'Rebates / fees', 'Liquidated', 'Liquidated / volume']);
 const kmChg = (m, a, b) => {
   if (a == null || b == null) return '<td class="n mute">n/a</td>';
-  if (m[3] === 'sum') { const p = (a / b - 1) * 100; return b > 0 && a >= 0 ? `<td class="n ${p >= 0 ? 'up' : 'dn'}">${p > 999 ? '>+999%' : spct(1)(p)}</td>` : '<td class="n mute">n/a</td>'; }
+  const tone = up => KM_NEUTRAL.has(m[1]) ? '' : up ? 'up' : 'dn';
+  if (m[3] === 'sum') { const p = (a / b - 1) * 100; return b > 0 && a >= 0 ? `<td class="n ${tone(p >= 0)}">${p > 999 ? '>+999%' : spct(1)(p)}</td>` : '<td class="n mute">n/a</td>'; }
   const d = +(a - b).toFixed(2), unit = m[2] === bps ? ' bps' : ' pts';
-  return `<td class="n ${d >= 0 ? 'up' : 'dn'}">${d >= 0 ? '+' : ''}${d.toFixed(2)}${unit}</td>`;
+  return `<td class="n ${tone(d >= 0)}">${d >= 0 ? '+' : ''}${d.toFixed(2)}${unit}</td>`;
 };
 const kmTrend = m => { const out = []; for (let i = 89; i >= 0; i--) out.push(m[3] === 'sum' ? kmCalc(m, 1, i) : kmCalc(m, 7, i)); return out; };
 let lastGroup = '';
 // 7-day numbers live in "This week" above, so this table carries 30 days, since launch and the 90-day trend.
 const launchT = T(HIr[0]), kmEnd = m => m[8] ?? T(m[4].at(-1));
 const kmAll = m => !m[4].length || T(m[4][0]) > launchT + 2 * 864e5 ? null : kmCalc(m, Math.round((kmEnd(m) - T(m[4][0])) / 864e5) + 1);   // n/a when the source starts after launch
-$('km').innerHTML = `<table><thead><tr><th>Metric</th><th class="n">Last 30d</th><th class="n">vs prior 30d</th><th class="n">Since launch</th><th class="n">90 days</th></tr></thead><tbody>${KM.map(m => {
+$('km').innerHTML = `<table><thead><tr><th>Metric</th><th class="n">Last 30d</th><th class="n">vs prior 30d</th><th class="n">Since launch</th><th class="tr">Last 90 days</th></tr></thead><tbody>${KM.map(m => {
   const g = m[0] !== lastGroup ? `<tr class="grp"><td colspan="5">${(lastGroup = m[0])}</td></tr>` : '';
   const a30 = kmCalc(m, 30), b30 = kmCalc(m, 30, 30), all = kmAll(m), fm = v => v == null ? '<span class="mute">n/a</span>' : m[2](v);
-  return `${g}<tr><td>${m[1]}</td><td class="n b">${fm(a30)}</td>${kmChg(m, a30, b30)}<td class="n b">${fm(all)}</td><td class="n spark">${svgLine(kmTrend(m), 120, 26)}</td></tr>`;
+  return `${g}<tr><td>${m[1]}</td><td class="n b">${fm(a30)}</td>${kmChg(m, a30, b30)}<td class="n b">${fm(all)}</td><td class="spark" title="${m[3] === 'sum' ? 'Daily' : '7-day rolling'}, last 90 days">${m[3] === 'sum' ? svgBars(kmTrend(m)) : svgLine(kmTrend(m), 600, 30)}</td></tr>`;
 }).join('')}</tbody></table>`;
 
 // Headline, numbers strip, story charts, peers and this week. Every number and every pin is computed from data.json.
@@ -687,11 +697,12 @@ const TILES = [
   ['reference', 'Reference', 'Contract specs', R('Market specs').length, v => int(v) + ' markets', null, null,
     `<dl>${['BTCUSDT', 'ETHUSDT', 'SOLUSDT'].map(s => specs.get(s)).filter(Boolean).map(r => `<dt>${esc(sym(r.market))}</dt><dd>tick ${price(r.tick_size)} · lot ${price(r.lot_size)}</dd>`).join('')}</dl>`],
 ];
-$('tiles').innerHTML = TILES.map(([id, h, l, v, f, s, , extra], i) => `<a class="tile" href="#${id}"><h3>${h}</h3><span class="l">${l}</span><span class="v">${numHtml(v, f)}</span>${s ? `<div class="spark" id="sp${i}"></div>` : extra || ''}<span class="go">Open ${h}</span></a>`).join('');
+$('tiles').innerHTML = TILES.map(([id, h, l, v, f, s, , extra], i) => `<a class="tile" href="#${id}"><h3>${h}</h3><span class="l">${l}</span><span class="v">${numHtml(v, f)}</span>${extra || ''}<span class="go">Open ${h}</span>${s ? `<div class="spark" id="sp${i}"></div>` : ''}</a>`).join('');
 const sparks = TILES.map(([, , , , , s, kind], i) => s && [echarts.init($('sp' + i), null, { renderer: 'svg' }), s, kind]).filter(Boolean);
-const drawSparks = () => sparks.forEach(([ch, s, kind]) => ch.setOption({ animationDuration: 700, animationEasing: 'cubicOut', grid: { left: 0, right: 0, top: 2, bottom: 0 },
+// resize first: the charts are created while Overview may still be hidden, which leaves them at a default width
+const drawSparks = () => sparks.forEach(([ch, s, kind]) => ch.resize() || ch.setOption({ animationDuration: 700, animationEasing: 'cubicOut', grid: { left: 0, right: 0, top: 6, bottom: 0 },
   xAxis: { type: 'category', show: false }, yAxis: { type: 'value', show: false, scale: kind === 'line' },
-  series: [{ type: kind, data: s, showSymbol: false, barCategoryGap: '30%', itemStyle: { color: css('--pop'), opacity: .8, borderRadius: [2, 2, 0, 0] }, lineStyle: { width: 2, color: css('--pop') } }] }, true));
+  series: [{ type: kind, data: s, showSymbol: false, barCategoryGap: '30%', itemStyle: { color: css('--pop'), opacity: .8, borderRadius: [2, 2, 0, 0] }, lineStyle: { width: 2, color: css('--pop') }, areaStyle: kind === 'line' ? { color: css('--pop'), opacity: .08 } : undefined }] }, true));
 addEventListener('resize', () => sparks.forEach(([ch]) => ch.resize()));
 let overviewDrawn = false;
 const drawOverview = () => { overviewDrawn = true; drawStory(); drawSparks(); };

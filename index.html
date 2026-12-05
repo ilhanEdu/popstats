@@ -60,29 +60,34 @@ h2.sub{font-size:24px;font-weight:800;letter-spacing:-.01em;margin:44px 0 0}
 .hero{position:relative}.hero .bar{position:absolute;z-index:1;top:12px;right:20px;margin:0}.hero .chart{height:440px;margin:0}
 .chg{font-weight:700}.chg.up{color:var(--up)}.chg.dn{color:var(--dn)}
 .tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:20px}
-.tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:20px 22px;border-radius:20px;text-align:left;min-width:0;text-decoration:none;color:var(--ink);
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:20px 22px 0;border-radius:20px;overflow:hidden;text-align:left;min-width:0;text-decoration:none;color:var(--ink);
   background:var(--card);border:1px solid var(--line);transition:border-color .2s var(--ease),transform .2s var(--ease)}
 .tile:hover{border-color:var(--pop);transform:translateY(-2px)}
 .tile h3{margin:0;font-size:18px;font-weight:700}.tile .l{font-size:14px;color:var(--muted)}
 .tile .v{font-size:26px;font-weight:800;letter-spacing:-.02em;margin-top:8px}
-.tile .spark{height:48px;width:100%;margin-top:10px}
-.tile .go{margin-top:auto;padding-top:10px;font-size:14px;color:var(--pop);font-weight:700}
+.tile .spark{height:76px;width:calc(100% + 44px);margin:12px -22px 0}
+.tile .go{margin-top:auto;padding-top:12px;font-size:14px;color:var(--pop);font-weight:700}.tile>.go:last-child{padding-bottom:20px}
 .tile dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:10px 0 0;width:100%;font-size:13px}.tile dt{color:var(--muted)}.tile dd{margin:0;text-align:right}
 
 /* signals + key metrics */
-.sigs{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:16px}
+.sigs{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:18px}
+.sg{display:grid;grid-template-columns:minmax(220px,1.2fr) 150px minmax(280px,2.8fr) 230px;gap:0 32px;align-items:center;padding:16px 24px;border-top:1px solid var(--line)}
+.sg:first-child{border-top:0}.sg-n b{display:block;font-size:15px}.sg-n span{display:block;font-size:13px;color:var(--muted);line-height:1.35}
+.sg-v{font-size:26px;font-weight:800;letter-spacing:-.02em;text-align:right;white-space:nowrap}
+.dist{position:relative;height:30px}.dist:before{content:'';position:absolute;left:0;right:0;top:50%;height:1px;background:var(--line)}
+.dist i{position:absolute;top:7px;bottom:7px;width:2px;margin-left:-1px;border-radius:1px;background:var(--pop);opacity:.22}
+.dist b{position:absolute;top:0;bottom:0;width:4px;margin-left:-2px;border-radius:2px;background:var(--pop);box-shadow:0 0 0 2px var(--card)}
+.ends{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
+.sg-p{font-size:13px;color:var(--muted)}.sg-p b{color:var(--ink);font-size:15px}.sg .none{grid-column:3/5;font-size:14px;color:var(--muted)}
 .sig{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px 22px;min-width:0}
 .sig .l{font-size:15px;font-weight:700}.sig .v{font-size:32px;font-weight:800;letter-spacing:-.02em;line-height:1.15;margin-top:6px}
 .sig .q{font-size:13px;color:var(--muted);margin-top:2px}.sig .q b{color:var(--ink)}
-.sig .none{font-size:14px;color:var(--muted);margin-top:14px;padding:12px 14px;background:var(--card2);border-radius:12px}
-.meter{position:relative;height:6px;border-radius:3px;background:var(--card2);border:1px solid var(--line);margin:16px 6px 8px}
-.meter i{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--pop);box-shadow:0 0 0 3px var(--card)}
-.sig svg{display:block;width:100%;height:44px;margin-top:12px}
 .sig polyline,.km polyline{fill:none;stroke:var(--pop);stroke-width:2;vector-effect:non-scaling-stroke;stroke-linejoin:round}
 .km{margin-top:16px;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:auto}
 .km th{cursor:default}.km th,.km td{padding:10px 16px}.km td:first-child{font-weight:500}
 .km .grp td{font-size:13px;font-weight:700;color:var(--muted);background:var(--card2);padding:6px 16px}
-.km .spark svg{display:inline-block;width:120px;height:26px;vertical-align:middle}.km .mute{color:var(--muted)}
+.km table{table-layout:fixed;min-width:760px}.km th:first-child{width:270px}.km th.n{width:150px}.km .tr,.km .spark{padding-left:40px}
+.km .spark svg{display:block;width:100%;height:30px}.km rect{fill:var(--pop);opacity:.75}.km rect.neg{fill:var(--dn)}.km .mute{color:var(--muted)}
 
 /* overview: headline, story, peers, week */
 .lead{padding:56px 0 4px;max-width:1180px}
@@ -192,17 +197,18 @@ footer a{color:var(--ink)}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media (max-width:1280px){.strip .v{font-size:25px}.strip button{padding:18px 16px}}
 @media (max-width:1180px){
+  .sg{grid-template-columns:1fr auto;gap:2px 20px}.sg-s,.sg-p,.sg .none{grid-column:1/-1}.sg-s{margin-top:8px}
   .top .wrap{flex-wrap:wrap;height:auto;padding-top:12px;gap:12px 16px}.tabs{order:9;width:100%;margin-bottom:10px}
   .strip{grid-template-columns:repeat(3,1fr)}.strip button{box-shadow:-1px 0 0 var(--line),0 1px 0 var(--line)}
   .strip button.on:first-child,.strip button.on:last-child{border-radius:0}
   .tiles{grid-template-columns:repeat(2,1fr)}.wk{grid-template-columns:repeat(6,1fr)}.wk>div{grid-column:span 2}.wk>div:nth-child(n+4){grid-column:span 3}.dr{grid-template-columns:200px 150px 1fr}.band.many{grid-template-columns:repeat(3,1fr)!important}.band.many>div:nth-child(5):last-child{grid-column:span 2}}
-@media (max-width:1000px){.sigs{grid-template-columns:1fr 1fr}.dr{grid-template-columns:1fr 150px}.dr>div:last-child{grid-column:1/-1}.cmp{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.band,.band.many{grid-template-columns:repeat(2,1fr)!important}
+@media (max-width:1000px){.dr{grid-template-columns:1fr 150px}.dr>div:last-child{grid-column:1/-1}.cmp{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr}.band,.band.many{grid-template-columns:repeat(2,1fr)!important}
   .band>div:last-child:nth-child(odd),.band.many>div:nth-child(5):last-child{grid-column:span 2}h1{font-size:38px}.range input,.range>span{display:none}}
-@media (max-width:560px){.sigs{grid-template-columns:1fr}.wk{grid-template-columns:1fr 1fr}.wk>div:nth-child(n){grid-column:auto}.wk .v{font-size:24px}.wk>div:last-child:nth-child(odd){grid-column:span 2}.lead{padding-top:32px}
+@media (max-width:560px){.sg{padding:14px 16px}.sg-v{font-size:22px}.wk{grid-template-columns:1fr 1fr}.wk>div:nth-child(n){grid-column:auto}.wk .v{font-size:24px}.wk>div:last-child:nth-child(odd){grid-column:span 2}.lead{padding-top:32px}
   .dr{grid-template-columns:1fr auto;gap:4px 16px;padding:16px}.dr>div:last-child{grid-column:1/-1}.pt th,.pt td{padding:12px 14px}.story .chart{height:280px}.hv b{font-size:23px}h1{font-size:32px}.lede{font-size:15px}.head{padding-top:28px}
   #refresh>span:first-child{display:none}#refresh{padding:5px}
   .strip{grid-template-columns:repeat(2,1fr)}.strip .v{font-size:22px}.hero{padding:10px 8px 12px}.hero .chart{height:300px}
-  .tiles{grid-template-columns:1fr 1fr;gap:10px}.tile{padding:14px}.tile .v{font-size:20px}.tile .spark,.tile dl,.tile .go{display:none}.tile h3{font-size:16px}.band>div{padding:14px 16px}.band .v{font-size:25px}.band.sm .v{font-size:21px}
+  .tiles{grid-template-columns:1fr 1fr;gap:10px}.tile{padding:14px 14px 0}.tile .v{font-size:20px}.tile dl,.tile .go{display:none}.tile .spark{height:44px;width:calc(100% + 28px);margin:8px -14px 0}.tile:not(:has(.spark)){padding-bottom:14px}.tile h3{font-size:16px}.band>div{padding:14px 16px}.band .v{font-size:25px}.band.sm .v{font-size:21px}
   .cmp>div{min-width:0;padding:12px}.cmp b{font-size:17px;display:block}.cmp dl{grid-template-columns:1fr;font-size:12px}.cmp dd{text-align:left;margin-bottom:4px}
   .chart{height:280px}.full .chart{height:300px}.card{padding:18px}#toast{left:20px;right:20px;top:118px}
   .hero .bar{position:static;justify-content:flex-end;margin-bottom:8px}}
@@ -237,10 +243,10 @@ footer a{color:var(--ink)}
     <p class="lede">Last 7 complete days against the 7 before.</p>
     <div class="wk" id="week"></div>
     <h2 class="sub">Signals</h2>
-    <p class="lede">Where today's reading sits in its own recent history. Descriptions of the data, not trading advice.</p>
+    <p class="lede">Where today's reading sits in its own recent history. Each faint tick is one day (one hour for funding), placed by its value; the purple bar is now. Descriptions of the data, not trading advice.</p>
     <div class="sigs" id="signals"></div>
     <h2 class="sub">Key metrics</h2>
-    <p class="lede">Last 30 complete days against the 30 before, and the total since launch. Sums show % change; rates and shares show the change in points.</p>
+    <p class="lede">Last 30 complete days against the 30 before, and the total since launch. Complete days only, so totals stop before today; the all-time numbers at the top include today so far. Sums show % change; rates and shares show the change in points.</p>
     <div class="km" id="km"></div>
     <h2 class="sub">Explore</h2>
     <div class="tiles" id="tiles"></div>
