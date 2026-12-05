@@ -246,8 +246,8 @@ const numHtml = (v, f) => v == null ? 'n/a' : `<span data-n="${nums.push([v, f])
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const countUp = root => root.querySelectorAll('[data-n]:not([data-done])').forEach(el => {
   el.dataset.done = 1; if (still) return;
-  const [to, f] = nums[el.dataset.n], t0 = performance.now();
-  const step = t => { const k = Math.min(1, (t - t0) / 650); el.textContent = f(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+  const [to, f] = nums[el.dataset.n], t0 = performance.now();   // a frame stamp can precede t0, so k is clamped at 0
+  const step = t => { const k = Math.min(1, Math.max(0, (t - t0) / 650)); el.textContent = f(to * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
   requestAnimationFrame(step);
 });
 
