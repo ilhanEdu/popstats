@@ -496,10 +496,16 @@ const svgBars = (vals, w = 600, h = 30) => { const v = vals.map(x => x ?? 0); if
 $('signals').innerHTML = SIG.map(s => { const p = s.h.length > 9 && s.v != null ? pctile(s.h, s.v) : null;
   const head = `<div class="sg-n"><b>${s.l}</b><span>${s.what}</span></div><div class="sg-v">${s.v == null ? 'n/a' : numHtml(s.v, s.f)}</div>`;
   if (p == null) return `<div class="sg">${head}<div class="none">${s.none || 'Not enough history yet.'}</div></div>`;
-  const all = [...s.h, s.v], lo = Math.min(...all), hi = Math.max(...all), lg = s.f === xr && lo > 0;
-  const x = v => ((lg ? Math.log(v / lo) / Math.log(hi / lo || 2) : (v - lo) / (hi - lo || 1)) * 100).toFixed(2);
+  const all = [...s.h, s.v]; let lo = Math.min(...all), hi = Math.max(...all), nLo = 0, nHi = 0; const lg = s.f === xr && lo > 0;
+  const span = (a, b) => lg ? Math.log(b / a) : b - a, srt = [...s.h].sort((a, b) => a - b), q = k => srt[Math.round(k * (srt.length - 1))];
+  // A few extreme days (liquidation stress once hit 224x) would squeeze the rest into a sliver: when the middle 90% spans
+  // under half the width, the scale covers that middle 90% and the outliers sit on the edge, counted in the end labels.
+  const tlo = Math.min(q(.05), s.v), thi = Math.max(q(.95), s.v);
+  if (thi > tlo && span(tlo, thi) < span(lo, hi) / 2) { nLo = s.h.filter(v => v < tlo).length; nHi = s.h.filter(v => v > thi).length; lo = tlo; hi = thi; }
+  const x = v => Math.min(100, Math.max(0, (lg ? Math.log(v / lo) / Math.log(hi / lo || 2) : (v - lo) / (hi - lo || 1)) * 100)).toFixed(2);
+  const unit = s.unit || 'days', end = (n, sign, v) => n ? `${sign} ${s.f(v)} <em>(${n} ${n === 1 ? unit.slice(0, -1) : unit})</em>` : s.f(v);
   return `<div class="sg">${head}<div class="sg-s"><div class="dist">${s.h.map(v => `<i style="left:${x(v)}%"></i>`).join('')}<b style="left:${x(s.v)}%" title="Now: ${s.f(s.v)}"></b></div>
-    <div class="ends"><span>${s.f(lo)}</span><span>${lg ? 'log scale' : ''}</span><span>${s.f(hi)}</span></div></div>
+    <div class="ends"><span>${end(nLo, '≤', lo)}</span><span>${lg ? 'log scale' : ''}</span><span>${end(nHi, '≥', hi)}</span></div></div>
     <div class="sg-p">Higher than <b>${p}%</b> of the last ${s.h.length} ${s.unit || 'days'}</div></div>`; }).join('');
 
 // ---------- key metrics: last 7 and 30 complete days against the period before (Token Terminal style) ----------
@@ -534,7 +540,9 @@ const KM_NEUTRAL = new Set(['BTC share of volume', 'Top 5 markets, share of volu
 const kmChg = (m, a, b) => {
   if (a == null || b == null) return '<td class="n mute">n/a</td>';
   const tone = up => KM_NEUTRAL.has(m[1]) ? '' : up ? 'up' : 'dn';
-  if (m[3] === 'sum') { const p = (a / b - 1) * 100; return b > 0 && a >= 0 ? `<td class="n ${tone(p >= 0)}">${p > 999 ? '>+999%' : spct(1)(p)}</td>` : '<td class="n mute">n/a</td>'; }
+  // A % change off a tiny or negative base (net LP flows) says nothing, so those show the change in the metric's own unit.
+  if (m[3] === 'sum') { const p = (a / b - 1) * 100, d = a - b; return b > 0 && a >= 0 && Math.abs(p) <= 999 ? `<td class="n ${tone(p >= 0)}">${spct(1)(p)}</td>`
+    : `<td class="n ${tone(d >= 0)}" title="Change in ${m[2] === int ? 'count' : 'dollars'}: the prior 30 days were ${m[2](b)}">${d >= 0 ? '+' : '-'}${m[2](Math.abs(d))}</td>`; }
   const d = +(a - b).toFixed(2), unit = m[2] === bps ? ' bps' : ' pts';
   return `<td class="n ${tone(d >= 0)}">${d >= 0 ? '+' : ''}${d.toFixed(2)}${unit}</td>`;
 };
