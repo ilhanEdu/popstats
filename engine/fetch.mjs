@@ -464,12 +464,19 @@ async function main() {
   // 7. Peers: four other perp DEXs at the same moment. Their own APIs and DefiLlama, never PopDEX's budget.
   // DefiLlama's perps volume API is paid (402), so volume comes from each exchange; OI and fees from DefiLlama.
   // One exchange failing leaves its cells null ("no data"), never 0. A DefiLlama 0 is a gap, also null.
-  const PEERS = [['PopDEX', 'popdex'], ['Hyperliquid', 'hyperliquid'], ['Aster', 'aster'], ['Lighter', 'lighter'], ['edgeX', 'edgex']];
+  // DefiLlama's perps-only entries: the parents add spot, vaults and prediction markets (Hyperliquid, Aster, Lighter).
+  // edgeX's parent is its two perps versions (v1 reads 0 since the v2 cutover), so the parent is right there.
+  const PEERS = [['PopDEX', 'popdex'], ['Hyperliquid', 'hyperliquid-perps'], ['Aster', 'aster-perps'], ['Lighter', 'lighter-perps'], ['edgeX', 'edgex']];
   await step(['Peers', 'Peer history', 'Peer daily'], ['Hyperliquid info metaAndAssetCtxs', 'Aster fapi ticker/24hr', 'Lighter exchangeStats', 'edgeX v2 getTicker', 'DefiLlama summary/fees + open-interest'], async () => {
-    const j = async (u, body) => {
-      const r = await fetch(u, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000) });
-      if (!r.ok) throw new Error(`${new URL(u).host} ${r.status}`);
-      return r.json();
+    const j = async (u, body) => {   // 3 tries: Hyperliquid answered 502 to 33 of 107 calls on 5 Dec, a partial sweep is thrown away
+      for (let a = 1; ; a++) {
+        try {
+          const r = await fetch(u, { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body), signal: AbortSignal.timeout(30000) });
+          if (r.ok) return r.json();
+          if (a >= 3 || r.status < 500 && r.status !== 429) throw new Error(`${new URL(u).host} ${r.status}`);
+        } catch (e) { if (a >= 3 || /^\S+ 4\d\d$/.test(e.message)) throw e; }
+        await sleep(5000 * a);
+      }
     };
     const tryN = async f => { try { return await f(); } catch (e) { console.error('peer', e.message); return null; } };
     const edgeBase = 'https://edgex-prod-v2.edgex.exchange/api/v2/public';
@@ -477,7 +484,8 @@ async function main() {
       PopDEX: D['Market summary']?.stale ? null : D['Market summary'].rows[0].volume_24h_usd,
       Hyperliquid: await tryN(async () => (await j('https://api.hyperliquid.xyz/info', { type: 'metaAndAssetCtxs' }))[1].reduce((s, c) => s + Number(c.dayNtlVlm), 0)),
       Aster: await tryN(async () => (await j('https://fapi.asterdex.com/fapi/v1/ticker/24hr')).reduce((s, x) => s + Number(x.quoteVolume), 0)),
-      Lighter: await tryN(async () => Number((await j('https://mainnet.zklighter.elliot.ai/api/v1/exchangeStats')).daily_usd_volume)),
+      Lighter: await tryN(async () => (await j('https://mainnet.zklighter.elliot.ai/api/v1/exchangeStats')).order_book_stats   // perps only: no "X/USDC" spot, no UPDOWN markets
+        .filter(m => !m.symbol.includes('/') && !m.symbol.includes('UPDOWN')).reduce((s, m) => s + Number(m.daily_quote_token_volume || 0), 0)),
       edgeX: await tryN(async () => {
         const meta = (await j(`${edgeBase}/meta/getMetaData`)).data.contractList;
         const v = await pool(meta, 6, async c => Number(((await j(`${edgeBase}/quote/getTicker?contractId=${c.contractId}`)).data || [])[0]?.value ?? NaN));
@@ -500,8 +508,8 @@ async function main() {
     // Daily, last 30 closed UTC days: each exchange's volume for the same UTC day DefiLlama reports fees and OI for,
     // so fees / volume is exact. Fetched on the first run of each UTC day only (~900 calls to the exchanges, ~4 min).
     // ponytail: refetches all 30 days once a day; cache closed days per exchange if run time ever matters.
-    if (state.peerDaily?.fetchedFor !== today) {
-      const d1 = Math.floor(t0 / DAY) * DAY, d0 = d1 - 30 * DAY, key = ms => iso(Math.floor(ms / DAY) * DAY);
+    const d1 = Math.floor(t0 / DAY) * DAY, d0 = d1 - 30 * DAY, key = ms => iso(Math.floor(ms / DAY) * DAY);
+    if (state.peerDaily?.fetchedFor !== today || !state.peerDaily.vol) {   // .vol: state written before 5 Dec kept only rows
       const add = (m, ms, v) => { if (ms >= d0 && ms < d1) m[key(ms)] = (m[key(ms)] || 0) + v; };
       const vol = {}, notes = {};
       const sweep = async (name, items, n, gapMs, fn) => {   // all or nothing: a partial sum would understate volume
@@ -518,11 +526,19 @@ async function main() {
           const coins = meta.universe.map((u, i) => [u.name, Number(ctx[i].dayNtlVlm)]).sort((a, b) => b[1] - a[1]);
           const all = coins.reduce((x, c) => x + c[1], 0); let acc = 0;
           const top = coins.filter(c => (acc += c[1]) - c[1] < all * .999).map(c => c[0]);   // coins covering 99.9% of 24h volume
-          notes.Hyperliquid = `${top.length} of ${coins.length} coins (99.9% of 24h volume); notional = hourly volume x average of open and close`;
-          await sweep('Hyperliquid', top, 1, 1800, async (coin, m) => {   // ~32 weight a call; the info API allows 1,200 a minute
+          // HIP-3 markets (other teams' perps on Hyperliquid, ~18% of its perps volume on 5 Dec) are in DefiLlama's Hyperliquid
+          // perps fees but not in its open interest, so they are swept apart: added to volume, left out of volume / OI.
+          const dexs = (await j('https://api.hyperliquid.xyz/info', { type: 'perpDexs' })).filter(Boolean).map(d => d.name);
+          const h3 = []; for (const dex of dexs) { const [m, c] = await j('https://api.hyperliquid.xyz/info', { type: 'metaAndAssetCtxs', dex }); m.universe.forEach((u, i) => h3.push([u.name, Number(c[i].dayNtlVlm)])); }
+          h3.sort((a, b) => b[1] - a[1]); const all3 = h3.reduce((x, c) => x + c[1], 0); let acc3 = 0;
+          const top3 = h3.filter(c => c[1] > 0 && (acc3 += c[1]) - c[1] < all3 * .999).map(c => c[0]);
+          notes.Hyperliquid = `${top.length} of ${coins.length} core coins and ${top3.length} of ${h3.length} HIP-3 coins (99.9% of 24h volume each); notional = hourly volume x average of open and close`;
+          const hl = async (coin, m) => {   // ~32 weight a call; the info API allows 1,200 a minute
             const c = await j('https://api.hyperliquid.xyz/info', { type: 'candleSnapshot', req: { coin, interval: '1h', startTime: d0, endTime: d1 - 1 } });
             for (const x of c) add(m, x.t, Number(x.v) * (Number(x.o) + Number(x.c)) / 2);
-          });
+          };
+          await sweep('Hyperliquid', top, 1, 1800, hl);
+          await sweep('Hyperliquid HIP-3', top3, 1, 1800, hl);
         }),
         tryN(async () => {
           const syms = (await j('https://fapi.asterdex.com/fapi/v1/exchangeInfo')).symbols.filter(x => x.status === 'TRADING').map(x => x.symbol);
@@ -539,18 +555,33 @@ async function main() {
         }),
       ]);
       notes.Lighter = 'publishes only a rolling 24h total, so it has no UTC-day volume';
+      const ok = ['Hyperliquid', 'Hyperliquid HIP-3', 'Aster', 'edgeX'].every(n => vol[n]);   // judged before the fallback below fills gaps
+      const prev = state.peerDaily?.vol || {};   // an exchange that failed today keeps its last complete sweep (its newest day stays empty)
+      for (const n of Object.keys(prev)) if (!vol[n]) vol[n] = prev[n];
+      state.peerDaily = { fetchedFor: ok ? today : null, at: iso(t0), notes, vol };
+    }
+    {
+      // DefiLlama revises the newest days for hours (5 Dec: edgeX's 4 Dec fees arrived after 02:00 UTC), so its series is
+      // re-read every run. PopDEX fees come from perps-metrics itself, per UTC day: DefiLlama's copy was 18% off on 29 Nov.
+      const { vol, notes } = state.peerDaily;
+      state.feesUtc ||= {};
+      const closedTo = Math.floor((t0 - 900000) / HOUR) * HOUR;
+      for (let t = d0; t < d1; t += DAY) if (state.feesUtc[iso(t)] == null && t + DAY <= closedTo) state.feesUtc[iso(t)] = num((await api(`/public/perps-metrics?startTime=${t}&endTime=${t + DAY}`)).data.fees);
+      for (const k of Object.keys(state.feesUtc)) if (Date.parse(k) < d0 - 7 * DAY) delete state.feesUtc[k];
       const chart = async (kind, slug) => Object.fromEntries(((await tryN(() => j(`https://api.llama.fi/summary/${kind}/${slug}?excludeTotalDataChartBreakdown=true`)))?.totalDataChart || [])
         .map(([t, v]) => [iso(t * 1000), v || null]));   // a DefiLlama 0 is a gap, not zero
       const out = [];
       for (const [n, slug] of PEERS) {
         const fees = await chart('fees', slug), oi = await chart('open-interest', slug);
         for (let t = d0; t < d1; t += DAY) {
-          const day = iso(t), v = vol[n]?.[day] || null, o = oi[day] ?? null, f = fees[day] ?? null;
-          out.push({ day, exchange: n, volume_usd: v, oi_usd: o, fees_usd: f, volume_to_oi: v && o ? v / o : null, take_rate_bps: v && f ? f / v * 1e4 : null });
+          const day = iso(t), core = vol[n]?.[day] || null, h3 = n === 'Hyperliquid' ? vol['Hyperliquid HIP-3']?.[day] || 0 : 0;
+          const v = core && core + h3, o = oi[day] ?? null, f = n === 'PopDEX' ? state.feesUtc[day] ?? null : fees[day] ?? null;
+          // volume / OI pairs like with like: DefiLlama's Hyperliquid OI leaves out HIP-3, so its core volume is used there
+          out.push({ day, exchange: n, volume_usd: v, oi_usd: o, fees_usd: f, volume_to_oi: core && o ? core / o : null, take_rate_bps: v && f ? f / v * 1e4 : null,
+            ...(h3 ? { volume_hip3_usd: h3 } : {}) });
         }
       }
-      // fetchedFor stays unset if an exchange failed, so the next run tries again
-      state.peerDaily = { fetchedFor: ['Hyperliquid', 'Aster', 'edgeX'].every(n => vol[n]) ? today : null, at: iso(t0), notes, rows: out };
+      state.peerDaily.rows = out; state.peerDaily.llamaAt = iso(t0);
     }
     put('Peers', rows, ['Hyperliquid, Aster, Lighter, edgeX public APIs', 'DefiLlama']);
     put('Peer history', Object.entries(state.peers).sort().flatMap(([day, r]) => r.rows.map(x => ({ day, at: r.at, ...x }))), ['Peers dataset, first run of each UTC day']);

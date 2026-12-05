@@ -1,10 +1,11 @@
 # Rebuilds data/data.json from PopDEX's public API and public chain RPC, then publishes the site to Cloudflare Pages.
-# Runs daily at 08:00 UTC and when someone presses Refresh on the site (functions/api/refresh.js, 10-minute cooldown).
+# Runs daily at 08:17 UTC and when someone presses Refresh on the site (functions/api/refresh.js, 10-minute cooldown).
 name: refresh
 
 on:
   schedule:
-    - cron: '0 8 * * *'
+    # Not on the hour: GitHub drops scheduled jobs at the top of the hour under load (the 08:00 run of 5 Dec never started).
+    - cron: '17 8 * * *'
   workflow_dispatch:
 
 concurrency:              # never two runs at once: they would share PopDEX's per-IP rate limit
@@ -63,7 +64,7 @@ jobs:
           if [ -n "$GH_DISPATCH_TOKEN" ]; then printf '%s' "$GH_DISPATCH_TOKEN" | npx --yes wrangler@4.171.0 pages secret put GH_TOKEN --project-name popstats; fi
           npx --yes wrangler@4.171.0 pages deploy dist --project-name popstats --branch main --commit-dirty=true
 
-      # GitHub pauses schedules in public repos after 60 days without a commit. An empty commit every 50 days keeps 08:00 UTC running.
+      # GitHub pauses schedules in public repos after 60 days without a commit. An empty commit every 50 days keeps the daily run going.
       - name: Keep the daily schedule on
         if: always()
         run: |

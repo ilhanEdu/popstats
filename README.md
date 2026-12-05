@@ -45,7 +45,7 @@ Every Dune card is here, and its history matches Dune value for value.
 
 ## Always current
 
-Fresh data lands every day at 08:00 UTC. Anyone can press **Refresh** for a new run
+Fresh data lands every day around 08:20 UTC. Anyone can press **Refresh** for a new run
 (one every 10 minutes, shared by everyone).
 
 ---

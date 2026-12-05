@@ -611,25 +611,32 @@ const drawStory = () => story.forEach(([ch, f]) => ch.setOption(f(), true));
 const PD = (D['Peer daily']?.rows || []), PS = new Map((D['Peers']?.rows || []).map(r => [r.exchange, r]));
 const pdDays = [...new Set(PD.filter(r => r.exchange === 'PopDEX' && r.volume_usd && r.fees_usd).map(r => r.day))].sort();
 const pDay = pdDays.at(-1), fx = v => v.toFixed(1) + 'x', bp2 = v => v.toFixed(2) + ' bps';
-// Lighter publishes no UTC-day volume: its rolling 24h total at the first run of the next day stands in, marked "≈"
+// Lighter publishes no UTC-day volume: its rolling 24h total recorded on the first run of the next UTC day stands in, marked "≈"
+const nextDay = pDay && new Date(Date.parse(pDay) + 864e5).toISOString();
+const stand = n => (D['Peer history']?.rows || []).find(r => r.day === nextDay && r.exchange === n);
 const PR = pDay ? PD.filter(r => r.day === pDay).map(r => {
-  if (r.volume_usd || !PS.get(r.exchange)?.volume_24h_usd) return r;
-  const v = PS.get(r.exchange).volume_24h_usd;
-  return { ...r, volume_usd: v, volume_to_oi: r.oi_usd ? v / r.oi_usd : null, take_rate_bps: r.fees_usd ? r.fees_usd / v * 1e4 : null, approx: 1 };
+  const sn = stand(r.exchange);
+  if (r.volume_usd || !sn?.volume_24h_usd) return r;
+  const v = sn.volume_24h_usd;
+  return { ...r, volume_usd: v, volume_to_oi: r.oi_usd ? v / r.oi_usd : null, take_rate_bps: r.fees_usd ? r.fees_usd / v * 1e4 : null, approx: 1, approxAt: sn.at };
 }) : [];
 const PCOL = [['volume_usd', 'Volume', usd], ['oi_usd', 'Open interest', usd], ['volume_to_oi', 'Volume / OI', fx], ['fees_usd', 'Fees', usd], ['take_rate_bps', 'Fees / volume', bp2]];
 const peerTable = rows => {
   const mx = Object.fromEntries(PCOL.map(([k]) => [k, Math.max(...rows.map(r => r[k] || 0))]));
+  const tip = (r, k) => r.approx && k !== 'oi_usd' && k !== 'fees_usd' ? ` class="ax" title="Lighter publishes only a rolling 24h volume: this one ends ${utc(r.approxAt)}"`
+    : r.volume_hip3_usd && k === 'volume_to_oi' ? ' title="Core markets only: DefiLlama\'s Hyperliquid open interest leaves out HIP-3 markets"' : '';
   const cell = (r, [k, , f]) => r[k] == null ? '<td><div class="m"><span class="na">no data</span><i></i></div></td>'
-    : `<td><div class="m"><span${r.approx && k !== 'oi_usd' && k !== 'fees_usd' ? ' class="ax" title="Lighter publishes only a rolling 24h volume"' : ''}>${f(r[k])}</span><i><b style="width:${Math.max(3, r[k] / mx[k] * 100).toFixed(1)}%"></b></i></div></td>`;
+    : `<td><div class="m"><span${tip(r, k)}>${f(r[k])}</span><i><b style="width:${Math.max(3, r[k] / mx[k] * 100).toFixed(1)}%"></b></i></div></td>`;
   return `<table><thead><tr><th>Exchange</th>${PCOL.map(([, l]) => `<th><div class="m"><span>${l}</span><i></i></div></th>`).join('')}</tr></thead><tbody>${
     [...rows].sort((a, b) => (b.volume_usd || 0) - (a.volume_usd || 0)).map(r => `<tr${r.exchange === 'PopDEX' ? ' class="me"' : ''}><td>${esc(r.exchange)}</td>${PCOL.map(c => cell(r, c)).join('')}</tr>`).join('')}</tbody></table>`;
 };
 const N = D['Peer daily']?.notes || {};
-const peerMethod = `Every number is for one UTC day, ${pDay ? dayF(Date.parse(pDay)) : ''}, so fees / volume compares the same 24 hours.
-  <span>Volume: PopDEX hourly candles; Aster 1d klines (quote volume); edgeX DAY_1 klines; Hyperliquid ${esc(N.Hyperliquid || 'hourly candles')}; checked on 5 Dec 2026 against its exact rolling 24h total: within 0.4% on each of its 6 largest coins, 0.02% on BTC. Lighter ${esc(N.Lighter || '')}: its rolling 24h total at the start of the next UTC day is used, marked ≈.
-  Open interest and fees: DefiLlama's daily series. A DefiLlama zero is a gap and shows as no data. Hyperliquid is core perps only.</span>`;
-const peerFt = (open) => `<span>Volume from each exchange's API · open interest and fees from DefiLlama · ${pDay ? dayF(Date.parse(pDay)) + ', UTC day' : ''}</span><span class="sp"></span><a data-pm>Method</a><a data-peer-csv>CSV</a>${open ? '<a href="#peers">Open Peers</a>' : ''}`;
+const lt = PR.find(r => r.approx);
+const peerMethod = `Every number is for one UTC day, ${pDay ? dayF(Date.parse(pDay)) : ''}, so fees / volume compares the same 24 hours. Perps only on every exchange.
+  <span>Volume: PopDEX hourly candles (0.1 to 0.2% above PopDEX's perps-metrics volume); Aster 1d klines (quote volume); edgeX DAY_1 klines; Hyperliquid ${esc(N.Hyperliquid || 'hourly candles')}, HIP-3 markets included; checked on 5 Dec 2026 against its exact rolling 24h total: within 0.4% on each of its 6 largest coins, 0.02% on BTC. Lighter ${esc(N.Lighter || '')}: its perps markets' rolling 24h total${lt ? `, recorded ${utc(lt.approxAt)},` : ''} is used, marked ≈.
+  Open interest and fees: DefiLlama's perps-only series, re-read every run because DefiLlama revises the newest days; a DefiLlama zero is a gap and shows as no data. PopDEX fees: perps-metrics itself (DefiLlama's copy was 18% off on 29 Nov).
+  Hyperliquid: DefiLlama's open interest leaves out HIP-3 markets, so its volume / OI uses core markets only; its fees include builder-code fees, order priority fees and stablecoin reserve yield, so its fees / volume reads high.</span>`;
+const peerFt = (open) => `<span>Perps only · volume from each exchange's API · open interest and fees from DefiLlama · ${pDay ? dayF(Date.parse(pDay)) + ', UTC day' : ''}</span><span class="sp"></span><a data-pm>Method</a><a data-peer-csv>CSV</a>${open ? '<a href="#peers">Open Peers</a>' : ''}`;
 const me = PR.find(r => r.exchange === 'PopDEX');
 let drawDots, drawPeerCharts = () => {};
 if (PR.filter(r => r.volume_usd && r.oi_usd).length >= 3 && me) {
@@ -687,6 +694,8 @@ if (PR.filter(r => r.volume_usd && r.oi_usd).length >= 3 && me) {
 // this week: the same windows as Key metrics below
 const WK = [['Volume', usd, HIr, r => r.total_volume], ['Fees', usd, FEr, r => r.fees], ['Net fee revenue', usd, FEr, r => r.net_fee_revenue],
   ['Liquidated', usd, FEr, r => r.liquidation_volume, 1], ['New depositor accounts', int, BDr, r => r.new_accounts]];
+{ const e = T(HIr.at(-1)) + 864e5, hm = t => `${dayF(t).replace(/ \d{4}$/, '')} 16:00`;   // candle days end at 16:00 UTC
+  $('week-sub').textContent = `${hm(e - 7 * 864e5)} to ${hm(e)} UTC against the 7 days before (new depositor accounts: UTC days). Days run 16:00 to 16:00 UTC, so these differ from the Fees tab's UTC-midnight 7d totals.`; }
 $('week').innerHTML = WK.map(([l, f, rows, fn, neutral]) => {
   const m = ['', l, f, 'sum', rows, fn], a = kmCalc(m, 7), b = kmCalc(m, 7, 7), p = a != null && b > 0 ? (a / b - 1) * 100 : null;
   return `<div class="sig"><div class="l">${l}</div><div class="v">${a == null ? 'n/a' : numHtml(a, f)}</div>
@@ -767,8 +776,8 @@ btn.onclick = async () => {
     if (r.status === 409) { say('A refresh is already running. This page will tell you when the data is new.', true); return waitForNewData(); }
     if (r.status === 429) say(`Refreshed less than 10 minutes ago. Next refresh possible in ${Math.ceil(j.retryInSeconds / 60)} min.`);
     else if (r.status === 404 || r.status === 501) say('Refresh works on the live site only.');
-    else say('Refresh is unavailable right now. Data still refreshes daily at 08:00 UTC.');
-  } catch { say('Refresh is unavailable right now. Data still refreshes daily at 08:00 UTC.'); }
+    else say('Refresh is unavailable right now. Data still refreshes daily around 08:20 UTC.');
+  } catch { say('Refresh is unavailable right now. Data still refreshes daily around 08:20 UTC.'); }
   btn.disabled = false;
 };
 
